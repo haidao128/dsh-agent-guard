@@ -1,0 +1,63 @@
+{
+  "name": "dsh-agent-guard",
+  "version": "0.1.1",
+  "type": "module",
+  "description": "DSH Agent 护栏：工具调用前自动拦截（凭据泄露 / 危险删除 / 保护路径 / 重启），账本 + 错题本 + 规则自动生长 + 审批双端 + 桌面卡片页。",
+  "keywords": [
+    "deepseek",
+    "deepseek-harness",
+    "dsh",
+    "dsh-plugin",
+    "agent",
+    "guard",
+    "safety",
+    "ledger",
+    "approval",
+    "mistakes"
+  ],
+  "main": "lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./client": "./lib/client.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib",
+    "scripts",
+    "cordis.patch.yml",
+    "README.md",
+    "LICENSE"
+  ],
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "^4.0.1"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-runtime",
+        "@deepseek-ai/dsh-client-ui-layout"
+      ]
+    }
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/haidao128/dsh-agent-guard.git"
+  },
+  "homepage": "https://github.com/haidao128/dsh-agent-guard#readme",
+  "bugs": {
+    "url": "https://github.com/haidao128/dsh-agent-guard/issues"
+  },
+  "author": "haidao128"
+}
