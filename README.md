@@ -9,7 +9,7 @@ DeepSeek Harness 的 Agent 安全护栏：**L1 工具调用前硬拦 + 账本 + 
 - **L1 工具调用前检查（G1–G13）**：凭据泄露、危险删除、保护路径写改、重启、路径越界等。硬闸（G1/G12/G13）硬编码、不依赖配置文件；warn 类规则走规则引擎。
 - **账本**：每次工具调用记一条 append-only 事件（`ledger/*.events.jsonl`，2MB 轮转），不阻塞调用。
 - **L2 收尾工具**：`task_brief`（开工卡：目标/改哪里/完成标准/大纲闸门/Top-K 错题）、`task_check`（收尾对账）、`task_close`（收尾卡：六项自检 + 错误登记 + 反思）、`guard_status`（卡片页数据）。
-- **L3 错题本**：三态 `suspected / confirmed / corrected`，权重 `W = S × R × T`，按 Top-K 挑最危险的错题在开工/收尾时提醒。
+- **L3 错题本**：四态 `suspected / confirmed / corrected / archived`，权重 `W = S × R × T`，按 Top-K 挑最危险的错题在开工/收尾时提醒；改正后连续成功 2 次（或 30 天无复发）自动归档，不再占榜。
 - **L4 规则自动生长**：复盘结论 → 草稿（`rules.l4.json`）→ 观察 3 天 → 转正成 warn 正则；可回放、可回滚。
 - **G6 目标级快照**：改/删保护路径前先快照目标，保留最近 20 份 + 200MB 封顶；恢复入口 `rescue/restore-target.mjs`。
 - **审批双端 hook**：`approval-sync.js` 包装 DSH 的 `approval` / `typertGateway` 服务（方案 2 核心补丁），配合 QQ 插件实现「桌面先批 → QQ 收起；QQ 先批 → 桌面卡取消」。
@@ -49,10 +49,18 @@ npm add dsh-agent-guard
 | `rules.json` | warn 规则判据（G12 拦截对它的改删） |
 | `rules.l4.json` | L4 草稿与转正规则（观察期 3 天） |
 | `ledger/<sessionId>.events.jsonl` | 工具调用账本 |
-| `mistakes.json` | 错题本 v3 |
+| `mistakes.json` | 错题本 v3.1（四态，含归档） |
 | `environment.json` | 环境快照 |
 | `restore/` | G6 目标快照（最多 20 份 + 200MB） |
 | `report.md` | 最新护栏报告 |
+
+### 错题本生命周期（v3.1）
+
+- `suspected`：自检发现但无硬证据，不计权重。
+- `confirmed`：有硬证据（失败调用、回读失败、版本不对等），进权重榜与开工提醒。
+- `corrected`：同类任务自动验证通过一次，权重降 40%，仍在榜上观察。
+- `archived`：改正后连续成功 2 次（successStreak ≥ 3），或 30 天无复发 → 移出权重榜与错题统计，不再提醒；若再次犯错会从 confirmed 重新开始。
+- 卸载时 `~/.dsh-agent-guard/` 整个目录随 `scripts/uninstall-cleanup.mjs --yes` 删除，错题本与归档记录一并清除。
 
 ## 验收
 
