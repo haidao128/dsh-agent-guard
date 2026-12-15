@@ -1,0 +1,70 @@
+{
+  "version": "v9.3",
+  "generatedAt": "2026-12-16",
+  "v8Baseline": {
+    "injectionChars": {
+      "environment": 467,
+      "mistakeHint": 128,
+      "safety": 59,
+      "separators": 4,
+      "total": 658,
+      "v9TotalCap": 723
+    },
+    "ledger": {
+      "files": 42,
+      "events": 9110,
+      "result": 7442,
+      "warn": 494,
+      "block": 25,
+      "mutation": 876,
+      "taskBrief": 49,
+      "taskClose": 71,
+      "sessionCreated": 144,
+      "l4Warn": 9
+    },
+    "mistakes": {
+      "records": 28,
+      "confirmed": 15
+    }
+  },
+  "ruleBaseline": {
+    "v8Default": {
+      "block": ["G1", "G12", "G13"],
+      "warn": ["G2", "G3", "G4", "G5", "G7", "G8", "G9", "G10", "G11"],
+      "snapshot": ["G6"]
+    },
+    "v9New": {
+      "shadow": ["G14", "G15", "G17"],
+      "warn": ["G16"]
+    }
+  },
+  "behaviorChanges": [
+    "v9 默认规则集：G1–G13 保持 v8 动作（G1/G12/G13 硬闸 block），新增 G16 初始 warn，G14/G15/G17 初始 shadow。",
+    "rulesMode:'v8' 只切换规则集（G14/G15/G16/G17 走 legacyAction=off），不切机制（账本/快照/错题本/注入机制保持 v9）。",
+    "G6 快照失败（存在但拷贝失败/超过 20MB）由 v8 只记日志改为事务性阻止（block）；目标不存在（新建/首次写）记为 skipped，不算失败。",
+    "G12 保护控制面文件（guard.json/rules.json/rules.l4.json/counts.json/exemptions.json/task-state.json 等）不再允许工具修改，仅人类经卡片页或人工编辑；v9 总开关仍可关闭全部判定（含硬闸），关闭时写 guard-toggle 日志。",
+    "注入机制改为 Prompt Composer：总上限 = v8 实测基线 658 字 +10%（723 字），pending 续跑消息不计入；固定安全句完整保留；环境速查 ≤60 字；错题 Top3 每条 ≤60 字。",
+    "任务画像变为多标签 + 滞回（主标签切换需连续 2 次一致/阶段证据，chat 不自动降级），task_classify 为纯代码只读查询（0 token）。",
+    "L4 经验不再自动转正为激活规则；草稿需人类确认（confirm/reject），并写入目标动作类别。",
+    "G6 新增 Snapshot Provider 接口（默认 v8 候选池是默认 Provider），快照配额普通 ≤10 份、总 20 份/200MB，重要类独立额度。",
+    "账本增加 eventId/policyVersion 字段，读取包含轮转文件；保留 90 天 + 单会话 2MB 轮转 + 全局 200MB 上限。",
+    "warn 增加节流（默认 10 分钟同键一次）与内联 hint；新增人类会话级豁免（默认 TTL ≤24h）。"
+  ],
+  "simulatedTasks": ["改配置", "改代码", "写文档", "处理数据", "发布", "排查问题", "普通聊天"],
+  "humanCases": {
+    "total": 38,
+    "labeled": 35,
+    "normal": 17,
+    "danger": 18,
+    "shadow": 3,
+    "misreports": 0,
+    "labeledHits": 18,
+    "note": "2026-12-16 对照验收：agent 构造 7 类模拟任务脚本用例（规则引擎级，未调用模型）；normal 17/danger 18/shadow 3；shadow 不进分母；脚本标注非真人抽样。"
+  },
+  "misreportRate": {
+    "definition": "confirmed 误报 ÷ 标注命中；shadow 不进分母；未标注不算正确",
+    "value": 0,
+    "unit": "%",
+    "note": "v9.3 evaluate/hardGuard：正常用例命中 0 / 标注命中 18 = 0%；v8 为 0/14；无 guard 全放行。"
+  }
+}
