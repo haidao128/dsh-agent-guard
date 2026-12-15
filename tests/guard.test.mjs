@@ -24,6 +24,7 @@ const { Ledger } = await import('../lib/ledger.js')
 const snapshot = await import('../lib/snapshot.js')
 const envMod = await import('../lib/environment.js')
 const classify = await import('../lib/task-classify.js')
+const pending = await import('../lib/pending.js')
 
 const exec = (name, args, sessionId = 'sess-1') => ({ name, arguments: args, agent: { session: { id: sessionId } } })
 
@@ -177,4 +178,22 @@ test('environment/task-classify: 短环境速查 ≤60 字 + 分类输出', asyn
   const c = classify.classifyTask('帮我排查报错', 'logs', '定位原因')
   assert.equal(c.type, 'debug')
   assert.ok(classify.formatClassification(c).includes('debug'))
+})
+
+test('pending: toolsReady/agentToolsReady 走 getAll() 契约（DSH 0.3）', () => {
+  const names = [
+    'read', 'write', 'edit', 'pwsh', 'bash', 'grep', 'glob', 'web_search', 'web_fetch',
+    'image_generate', 'todo_write', 'task_brief', 'task_close', 'task_check', 'send_message',
+    'wait_agent', 'list_agents', 'subagent', 'workflow', 'schedule_list', 'skill', 'present',
+  ]
+  const server = { getAll: () => names.map((name) => ({ name })) }
+  assert.equal(pending.toolsReady({ get: () => server }), true)
+  assert.equal(pending.toolsReady({ tools: server }), true)
+  assert.equal(pending.toolsReady({ get: () => ({ schemas: () => names.map((name) => ({ name })) }) }), false, '旧 schemas() 契约不认')
+  const agentServer = { getAll: () => ['read', 'write', 'pwsh'].map((name) => ({ name })) }
+  assert.equal(pending.agentToolsReady({ tools: agentServer }, { id: 'a' }), true)
+  assert.equal(pending.agentToolsReady({ tools: { getAll: () => [] } }, { id: 'a' }), false)
+  const ptc = { getAll: () => [{ name: 'run_code' }] }
+  assert.equal(pending.toolsReady({ tools: ptc }), true)
+  assert.equal(pending.agentToolsReady({ tools: ptc }, { id: 'a' }), true)
 })
