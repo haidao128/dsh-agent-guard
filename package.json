@@ -1,8 +1,8 @@
 {
   "name": "dsh-agent-guard",
-  "version": "0.1.3",
+  "version": "0.2.0",
   "type": "module",
-  "description": "DSH Agent 护栏：工具调用前自动拦截（凭据泄露 / 危险删除 / 保护路径 / 重启），账本 + 错题本 + 规则自动生长 + 审批双端 + 桌面卡片页。",
+  "description": "DSH Agent 护栏：工具调用前自动拦截（凭据泄露 / 危险删除 / 保护路径 / 重启），数据驱动规则包 + Prompt Composer 注入预算 + 账本/错题本 + 审批双端 + 桌面卡片页。",
   "keywords": [
     "deepseek",
     "deepseek-harness",
@@ -16,6 +16,9 @@
     "mistakes"
   ],
   "main": "lib/index.js",
+  "scripts": {
+    "test": "node --test tests/guard.test.mjs"
+  },
   "exports": {
     ".": "./lib/index.js",
     "./client": "./lib/client.js",

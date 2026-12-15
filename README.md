@@ -2,18 +2,24 @@
 
 > npm 包名、DSH 插件登记名（`cordis.patch.yml` 的 `id`）与 profile 安装目录名统一为 `dsh-agent-guard`（**三处必须一致**：Loader 按登记名找包，包名对不上会静默跳过整个 client 插件）。
 
-DeepSeek Harness 的 Agent 安全护栏：**L1 工具调用前硬拦 + 账本 + L2 收尾自检 + L3 错题提醒 + L4 规则自动生长 + 审批双端 + 桌面卡片页**。
+DeepSeek Harness 的 Agent 安全护栏：**L1 工具调用前硬拦 + 账本 + L2 收尾自检 + L3 错题提醒 + L4 规则草稿 + 审批双端 + 桌面卡片页**。
+
+**0.2.0（v9.3 通用化升级）**：规则数据化 + 环境包（DSH/Windows/QQ）+ 多标签任务画像（滞回）+ Prompt Composer 注入预算（总上限 = v8 实测基线 +10%，固定安全句不裁）+ shadow 规则 + 人类会话级豁免 + 账本保留期/全局容量上限 + G6 快照 Provider / 配额 + 控制面人类鉴权。
 
 ## 做什么
 
-- **L1 工具调用前检查（G1–G13）**：凭据泄露、危险删除、保护路径写改、重启、路径越界等。硬闸（G1/G12/G13）硬编码、不依赖配置文件；warn 类规则走规则引擎。
-- **账本**：每次工具调用记一条 append-only 事件（`ledger/*.events.jsonl`，2MB 轮转），不阻塞调用。
+- **L1 工具调用前检查（G1–G17）**：凭据泄露、危险删除、保护路径写改、重启、路径越界等。硬闸（G1/G12/G13）判定与判据写死在 core.js、不依赖 `rules.json` 覆盖；其余规则按数据表定义，支持 `off / shadow / warn / block` 覆盖。`G14/G15/G17` 为 v9 新增 shadow 规则，`G16`（敏感文件外发）为 v9 新增初始 warn 规则。
+- **规则模式**：`guard.json.rulesMode` 默认 `v9`；`v8` 只切回旧规则集（G14–G17 走 legacyAction=off），不切机制。`guard.json.enabled=false` 保持 v8 行为：关闭全部规则判定（含硬闸）并写 `guard-toggle` 账本日志。
+- **账本**：每次工具调用记一条 append-only 事件（`ledger/*.events.jsonl`，含 `eventId`/`policyVersion`，单会话 2MB 轮转，保留 90 天，全局上限 200MB），不阻塞调用；`readRecent`/`readAll` 均读取轮转文件。
 - **L2 收尾工具**：`task_brief`（开工卡：目标/改哪里/完成标准/大纲闸门/Top-K 错题）、`task_check`（收尾对账）、`task_close`（收尾卡：六项自检 + 错误登记 + 反思）、`guard_status`（卡片页数据）。
 - **L3 错题本**：四态 `suspected / confirmed / corrected / archived`，权重 `W = S × R × T`，按 Top-K 挑最危险的错题在开工/收尾时提醒；改正后连续成功 2 次（或 30 天无复发）自动归档，不再占榜。
-- **L4 规则自动生长**：复盘结论 → 草稿（`rules.l4.json`）→ 观察 3 天 → 转正成 warn 正则；可回放、可回滚。
-- **G6 目标级快照**：改/删保护路径前先快照目标，保留最近 20 份 + 200MB 封顶；恢复入口 `rescue/restore-target.mjs`。
+- **L4 规则草稿**：复盘结论 → 草稿（`rules.l4.json`，按 semanticKey 去重）→ **不再自动转正**；由人类经卡片页「确认/忽略」或 Host 人类通道确认后生效为 warn 正则，可回放、可回滚。
+- **G6 目标级快照**：触发判定与 Snapshot Provider 分层（默认 v8 候选池是默认 Provider）；目标存在但拷贝失败/超 20MB → 事务性 block（目标不存在=skipped，不算失败）。保留总 20 份 / 200MB、普通 ≤10 份、重要类独立额度；恢复入口 `rescue/restore-target.mjs`。
+- **注入预算（Prompt Composer）**：每轮系统提示总上限 = v8 实测基线 658 字 +10% = 723 字（pending 续跑消息不计入）；固定安全句完整保留、不裁；环境速查 ≤60 字；错题 Top3 每条 ≤60 字；速查至少保留 1 条。
+- **任务画像**：`task_classify` 为纯代码关键词的多标签分类（0 token，不调模型），主标签切换需滞回（连续 2 次一致/阶段证据），不自动降级为 chat；`task_brief`/`task_close` 按画像给速查与收尾清单。
+- **shadow 与人类豁免**：`shadow` 命中只记账不提示（不进误报率分母）；会话级豁免 `exemptions.json`（默认 TTL ≤24h，仅人类经卡片页/授权通道创建）。
 - **审批双端 hook**：`approval-sync.js` 包装 DSH 的 `approval` / `typertGateway` 服务（方案 2 核心补丁），配合 QQ 插件实现「桌面先批 → QQ 收起；QQ 先批 → 桌面卡取消」。
-- **卡片页**：GUI 右下角 🛡️ → `GET /api/dsh-agent-guard/report`（拦截/告警/失败/L4/错题榜）+ 护栏总开关。
+- **卡片页**：GUI 右下角 🛡️ → `GET /api/dsh-agent-guard/report`（拦截/告警/失败/L4/错题榜）+ 护栏总开关 + 规则模式/规则覆盖面板 + L4 草稿确认/忽略。
 
 ## 要求
 
@@ -45,14 +51,16 @@ npm add dsh-agent-guard
 
 | 文件 | 说明 |
 |---|---|
-| `guard.json` | 总开关 `{"enabled": true}`，改完即时生效（也可在卡片页点「开启/关闭」） |
-| `rules.json` | warn 规则判据（G12 拦截对它的改删） |
-| `rules.l4.json` | L4 草稿与转正规则（观察期 3 天） |
-| `ledger/<sessionId>.events.jsonl` | 工具调用账本 |
+| `guard.json` | 总开关 `{"enabled": true, "rulesMode": "v9"}`，改完即时生效（也可在卡片页点「开启/关闭」）；控制面文件，工具不可改 |
+| `rules.json` | 规则覆盖与配置（`rules[id].action` / `packs` / `protectedPaths` / `thresholds`）；控制面文件，工具不可改 |
+| `rules.l4.json` | L4 草稿与已确认生效规则（不再自动转正） |
+| `exemptions.json` | 人类会话级豁免（默认 TTL ≤24h） |
+| `ledger/<sessionId>.events.jsonl` | 工具调用账本（2MB 轮转、90 天、全局 200MB 上限） |
 | `mistakes.json` | 错题本 v3.1（四态，含归档） |
 | `environment.json` | 环境快照 |
-| `restore/` | G6 目标快照（最多 20 份 + 200MB） |
+| `restore/` | G6 目标快照（总 20 份 / 200MB；普通 ≤10 份） |
 | `report.md` | 最新护栏报告 |
+| `checks/` | 独立检查 agent 的只读检查产物（唯一允许写入护栏目录的例外） |
 
 ### 错题本生命周期（v3.1）
 
@@ -64,7 +72,7 @@ npm add dsh-agent-guard
 
 ## 验收
 
-发布包不含测试脚本；开发仓里的回归入口是 `_guard_verify.mjs`（71 项：A 26 例 + B 10 例 + G/H/I/J 21 项 + C 并发 20 / D 崩溃恢复 / E 快照 / F 硬闸 / K 性能 14 项）。
+发布包不含测试脚本；开发仓里的回归入口是 `tests/guard.test.mjs`（`npm test`，覆盖规则校验/硬闸/预算/画像/豁免/账本轮转/快照 Provider/环境速查）。行为基线与变更清单见仓库根的 `baseline-v9.json`（包括人工误报用例库待回填项）。
 
 安装后冒烟验证：
 
@@ -73,6 +81,16 @@ node -e "import('dsh-agent-guard').then(m => console.log(Object.keys(m)))"
 ```
 
 重启 DSH 后卡片页（右下角 🛡️）和 `guard_status` 工具可用即安装成功。
+
+### v9.3 相对 0.1.3 的主要行为变更
+
+- 新增规则 G14（覆盖未读文件，shadow）、G15（写工作区外，shadow）、G16（敏感文件外发，warn）、G17（批量改动，shadow）；`G1–G13` 保持原动作（G1/G12/G13 硬闸）。
+- `G6` 快照失败由「记日志」改为「事务性 block」；目标不存在仍跳过。
+- `G12` 控制面文件列表扩大（含 `guard.json`、`rules.json`、`counts.json`、`exemptions.json`、`task-state.json`、`report.md`、`guard.log` 等）。
+- L4 草稿不再自动转正，需要人类确认；错题本新增 `sourceRuleIds` 与冻结语义。
+- 环境速查由固定的长文本改为 ≤60 字的短速查；环境坑改为按画像/环境包挑选的速查提示。
+- 账本保留期 90 天、单会话 2MB 轮转、全局 200MB；备份快照普通 ≤10 份。
+- 新增 `guard.json.rulesMode`（v9/v8 规则集切换）、`guardedControlWrites`、会话级豁免与告警内联提示节流。
 
 ## 已知限制
 
