@@ -104,7 +104,15 @@ node -e "import('dsh-agent-guard').then(m => console.log(Object.keys(m)))"
 - 只拦 DSH 工具调用；`pwsh` 子进程内部的危险动作靠命令模式识别，可绕（见方案第八节「绕行提醒」）。
 - 桌面会话的审批只在桌面 UI 显示；QQ 会话双端可见。
 - 「QQ 先批 → 桌面卡自动关闭」由 guard 的 `approval-sync` 核心 hook 实现，依赖 DSH 44.7.0 的内部接口（`typertGateway.pendingRemoteEvents` / `cancelRemoteEvent`），DSH 升级需复核。
-- QQ 插件 `approval-channel.js` 可能有手改补丁（`parkTwoWay` + `deliveryAddress` 兜底，**不是本插件自动打的**），插件升级会覆盖，备份在 QQ 工作区 `_qqbot_approval-channel.bak*.js`（卸载脚本按通配查找，不依赖固定日期文件名）。
+- QQ 插件 `approval-channel.js` 的审批双端（`dualPark` + 桌面作废通知）自 2026-12-16 起由 `dsh-housekeeper` 0.5.19+ 的自动补丁管理（`qqbot.approval-dual` / `qqbot.approval-desktop-notice` 等），随插件启动自动重打；2026-12-09 的手改版已被 DSH 0.3.0-rc.2 升级覆盖过一次。QQ 工作区 `_qqbot_approval-channel.bak*.js` 仅存 12-09 fallback 备份。
+
+## 升级后检查
+
+DSH / 目标插件升级后，只看插件 `active` 与 engines 兼容不够（2026-12-16 起硬项）：
+
+1. **逐项核对补丁/手改清单**：housekeeper 自动补丁看 `GET /api/memory-archivist/status` 的 `patches` 字段（`versionState` / `status`）；不在自动补丁里的手改文件查 `.bak*` 备份与文件内 marker 是否还在。
+2. **关键功能真机点一遍**：至少跑一次审批双端（桌面弹卡 + QQ 弹卡，桌面先答后 QQ 收到「审批卡已作废」通知）；不能用「插件 active」代替功能验收。
+3. guard 的 `approval-sync` 依赖 DSH 内部接口，DSH 升级要复核；失配或功能丢失按回归处理。
 
 ## 卸载与清理
 
