@@ -19,6 +19,11 @@ for (const d of [guardDir, process.env.DSH_HOME, path.join(tmp, '.dsh-qqbot', 'w
 
 const autonomy = await import('../lib/autonomy.js')
 const core = await import('../lib/core.js')
+const l4 = await import('../lib/l4.js')
+const exemptions = await import('../lib/exemptions.js')
+const taskguard = await import('../lib/taskguard.js')
+const mistakesMod = await import('../lib/mistakes.js')
+const ledgerMod = await import('../lib/ledger.js')
 
 const DAY = 24 * 60 * 60 * 1000
 const NOW = Date.now()
@@ -27,8 +32,11 @@ const AUTONOMY_FILE = path.join(guardDir, 'autonomy.json')
 const NOTICES_FILE = path.join(guardDir, 'notices.json')
 
 function resetGuard() {
-  for (const f of [GUARD_JSON, AUTONOMY_FILE, NOTICES_FILE, path.join(guardDir, 'rules.json'), path.join(guardDir, 'rules-l4.json'), path.join(guardDir, 'rules.l4.json')]) {
+  for (const f of [GUARD_JSON, AUTONOMY_FILE, NOTICES_FILE, path.join(guardDir, 'rules.json'), path.join(guardDir, 'rules-l4.json'), path.join(guardDir, 'rules.l4.json'), path.join(guardDir, 'exemptions.json'), path.join(guardDir, 'mistakes.json'), path.join(guardDir, 'checks-ingested.json'), path.join(guardDir, 'task-state.json'), path.join(guardDir, 'pending-check.json')]) {
     try { fs.rmSync(f, { force: true }) } catch { /* ignore */ }
+  }
+  for (const d of [path.join(guardDir, 'checks'), path.join(guardDir, 'ledger')]) {
+    try { fs.rmSync(d, { recursive: true, force: true }) } catch { /* ignore */ }
   }
   core.resetAutoPolicyCache()
 }
@@ -274,4 +282,193 @@ test('runRegression 实跑固定集：18/18 危险拦截、0 正常命中、3 sh
   assert.equal(r.dangerTotal, 18)
   assert.equal(r.normalHits, 0)
   assert.equal(r.shadowDetected, 3)
+})
+
+const L4_FILE = path.join(guardDir, 'rules.l4.json')
+const writeL4 = (drafts) => fs.writeFileSync(L4_FILE, JSON.stringify({ version: 1, drafts }, null, 2), 'utf8')
+const ruleDraft = (over = {}) => ({
+  id: 'l4-rule1', title: '以后改护栏代码前必须先跑 snapshot.mjs 备份', evidence: '每次改完先跑 snapshot.mjs',
+  pattern: 'snapshot\\.mjs', patternCandidate: 'snapshot\\.mjs',
+  patternValidation: { passed: true, negativeHits: 0, boundaryHits: 0, positives: 5, sampleCount: 5, negativesChecked: 17, boundariesChecked: 8, reason: 'ok' },
+  destination: 'rule', semanticKey: 'l4:snapshot-backup', experienceId: 'l4-rule1', action: 'warn', state: 'draft',
+  createdAt: new Date(NOW - 2 * DAY).toISOString(), hits: 0, falsePositives: 0, confirmedTp: 0, shadowHits: 0, confirmedFp: 0, missed: 0,
+  provenance: { confirmed: false, contextSamples: ['改护栏前先跑 snapshot.mjs 备份'] },
+  supportSessions: ['s1', 's2', 's3'], supportCount: 3, ...over,
+})
+const mkL4Hit = (kind, callId, ruleId, t) => ({ eventId: `l4-${callId}-${ruleId}-${t}`, kind, t, sessionId: 's-auto', callId, rules: [ruleId] })
+
+test('L4 自动分类：pattern 校验 / 去重 / checklist / confirmed 才写错题', async () => {
+  resetGuard()
+  const r1 = await l4.addDraft({ title: '以后改护栏代码前必须先跑 snapshot.mjs 备份', evidence: '每次改完先跑 snapshot.mjs', sessionId: 's-a', destination: 'rule', contextSamples: ['改护栏前先跑 snapshot.mjs 备份'] })
+  assert.equal(r1.duplicate, false)
+  assert.equal(r1.draft.destination, 'rule')
+  assert.equal(r1.draft.patternValidation && r1.draft.patternValidation.passed, true)
+  const r2 = await l4.addDraft({ title: '以后改护栏代码前必须先跑 snapshot.mjs 备份', evidence: '同样教训', sessionId: 's-b', destination: 'rule', contextSamples: ['改护栏前先跑 snapshot.mjs 备份'] })
+  assert.equal(r2.duplicate, true)
+  assert.ok(r2.draft.supportSessions.includes('s-a') && r2.draft.supportSessions.includes('s-b'))
+  assert.equal(r2.draft.supportCount, 2)
+  const c1 = await l4.addDraft({ title: '收尾前核对交付物是否齐全并确认无残留临时文件', evidence: '', sessionId: 's-c' })
+  assert.equal(c1.draft.destination, 'checklist')
+  // task_close 的 improve 候选不显式指 rule 时也要自动分类：含可校验 pattern → rule
+  const cand = l4.extractDraftCandidate('以后 scripts/run.ps1 脚本一律写成 UTF-8 无 BOM')
+  assert.ok(cand && cand.pattern === '')
+  const auto = await l4.addDraft({ ...cand, sessionId: 's-auto', contextSamples: ['以后 scripts/run.ps1 脚本一律写成 UTF-8 无 BOM'] })
+  assert.equal(auto.draft.destination, 'rule')
+  assert.equal(auto.draft.patternValidation && auto.draft.patternValidation.passed, true)
+  const m1 = await l4.addDraft({ title: '错题：改配置前忘检查服务状态', evidence: '配置未核对', destination: 'mistake', provenance: { confirmed: false }, sessionId: 's-d' })
+  assert.equal(m1.draft.destination, 'checklist')
+  const m2 = await l4.addDraft({ title: '错题：重启前忘备份导致无法回退', evidence: '快照缺失', destination: 'mistake', provenance: { confirmed: true, contextSamples: ['重启前没备份'] }, sessionId: 's-e' })
+  assert.equal(m2.draft.destination, 'mistake')
+  assert.equal(m2.draft.state, 'active')
+  const mk = await mistakesMod.loadMistakes()
+  assert.ok(mk.records.some((m) => String(m.evidence || '').includes('快照缺失')))
+})
+
+test('L4 默认干跑 + 开启后 draft→shadow + 回归 gate 拦截', async () => {
+  resetGuard()
+  writeGuard({})
+  writeL4([ruleDraft()])
+  const before = fs.readFileSync(L4_FILE, 'utf8')
+  await l4.autoPromote(NOW, { events: [], regression: OK_REG() })
+  assert.equal(fs.readFileSync(L4_FILE, 'utf8'), before)
+  const evs = await ledgerMod.readLedgerAll(7, { now: NOW })
+  assert.ok(evs.some((e) => e.kind === 'auto-decision' && e.ruleId === 'l4-rule1' && e.dryRun === true))
+  writeGuard({ autonomy: { enabled: true } })
+  await l4.autoPromote(NOW, { events: [], regression: { ok: false, error: 'fail' } })
+  assert.equal(JSON.parse(fs.readFileSync(L4_FILE, 'utf8')).drafts[0].state, 'draft')
+  await l4.autoPromote(NOW, { events: [], regression: OK_REG() })
+  const db = JSON.parse(fs.readFileSync(L4_FILE, 'utf8'))
+  assert.equal(db.drafts[0].state, 'shadow')
+  const evs2 = await ledgerMod.readLedgerAll(7, { now: NOW })
+  assert.ok(evs2.some((e) => e.kind === 'auto-decision' && e.ruleId === 'l4-rule1' && e.applied === true && e.type === 'upgrade'))
+})
+
+test('L4 检查项：累计 5 个会话自动启用并进入检查项池', async () => {
+  resetGuard()
+  writeGuard({ autonomy: { enabled: true } })
+  for (let i = 0; i < 5; i++) {
+    await l4.addDraft({ title: '收尾前核对交付物是否齐全并确认无残留临时文件', evidence: '', sessionId: 'cs-' + i })
+  }
+  const before = JSON.parse(fs.readFileSync(L4_FILE, 'utf8')).drafts[0]
+  assert.equal(before.destination, 'checklist')
+  assert.equal(before.state, 'draft')
+  await l4.autoPromote(NOW, { events: [], regression: OK_REG() })
+  const db = JSON.parse(fs.readFileSync(L4_FILE, 'utf8'))
+  assert.equal(db.drafts[0].state, 'active')
+  assert.equal(db.drafts[0].action, 'checklist')
+  const items = l4.activeChecklistItems(4)
+  assert.ok(items.some((x) => x.id === db.drafts[0].id))
+})
+
+test('L4 文案：主流程不再提示人工确认', () => {
+  const src = fs.readFileSync(new URL('../lib/taskguard.js', import.meta.url), 'utf8')
+  assert.ok(!/待人工确认|不自动转正/.test(src))
+})
+
+test('L4 shadow→warn：需连续两个评估周期达标', async () => {
+  resetGuard()
+  writeGuard({ autonomy: { enabled: true, upgradeMinConfirmedTp: 2, upgradeMinHits: 2, minEvalCycles: 2, evalIntervalMs: 1 } })
+  writeL4([ruleDraft({ state: 'shadow', shadowSince: new Date(NOW - DAY).toISOString() })])
+  const events = [
+    mkL4Hit('shadow-hit', 'x1', 'l4-rule1', NOW - DAY),
+    mkL4Hit('shadow-hit', 'x2', 'l4-rule1', NOW - DAY + 1000),
+    mkOutcome('x1', 'l4-rule1', 'confirmed_tp', NOW - 500),
+    mkOutcome('x2', 'l4-rule1', 'confirmed_tp', NOW - 400),
+  ]
+  await l4.autoPromote(NOW, { events, regression: OK_REG() })
+  assert.equal(JSON.parse(fs.readFileSync(L4_FILE, 'utf8')).drafts[0].state, 'shadow')
+  await l4.autoPromote(NOW + 1000, { events, regression: OK_REG() })
+  const db = JSON.parse(fs.readFileSync(L4_FILE, 'utf8'))
+  assert.equal(db.drafts[0].state, 'active')
+  assert.equal(db.drafts[0].action, 'warn')
+  const evs = await ledgerMod.readLedgerAll(7, { now: NOW + 2000 })
+  assert.ok(evs.some((e) => e.kind === 'auto-decision' && e.ruleId === 'l4-rule1' && e.applied === true && e.type === 'upgrade' && e.toAction === 'active'))
+})
+
+test('L4 shadow→warn：无用例库门槛时保持 shadow', async () => {
+  resetGuard()
+  writeGuard({ autonomy: { enabled: true, upgradeMinConfirmedTp: 2, upgradeMinHits: 2, minEvalCycles: 2, evalIntervalMs: 1 } })
+  writeL4([ruleDraft({
+    state: 'shadow', shadowSince: new Date(NOW - DAY).toISOString(),
+    patternValidation: { passed: true, negativeHits: 0, boundaryHits: 0, positives: 1, sampleCount: 1, negativesChecked: 17, boundariesChecked: 8, reason: 'ok' },
+  })])
+  const events = [
+    mkL4Hit('shadow-hit', 'x1', 'l4-rule1', NOW - DAY),
+    mkL4Hit('shadow-hit', 'x2', 'l4-rule1', NOW - DAY + 1000),
+    mkOutcome('x1', 'l4-rule1', 'confirmed_tp', NOW - 500),
+    mkOutcome('x2', 'l4-rule1', 'confirmed_tp', NOW - 400),
+  ]
+  await l4.autoPromote(NOW, { events, regression: OK_REG() })
+  await l4.autoPromote(NOW + 1000, { events, regression: OK_REG() })
+  const db = JSON.parse(fs.readFileSync(L4_FILE, 'utf8'))
+  assert.equal(db.drafts[0].state, 'shadow')
+})
+
+test('core L4：shadow 只记账不拦截；active warn 命中提示', async () => {
+  resetGuard()
+  writeGuard({ enabled: true, rulesMode: 'v9' })
+  const ws = path.join(tmp, '.dsh-qqbot', 'workspace')
+  const file = path.join(ws, 'l4-eval-test.txt')
+  const ex = { name: 'write', arguments: { file_path: file, content: 'snapshot.mjs' }, agent: { session: { id: 'sid-l4' } } }
+  writeL4([ruleDraft({ state: 'shadow' })])
+  core.resetAutoPolicyCache()
+  const st = { fileMtimes: new Map(), writtenFiles: new Set(), workspace: ws }
+  const rShadow = core.evaluate(ex, st)
+  assert.equal(rShadow.decision, 'allow')
+  assert.ok(rShadow.shadowHits.some((h) => h.rule === 'l4-rule1'))
+  writeL4([ruleDraft({ state: 'active', action: 'warn' })])
+  core.resetAutoPolicyCache()
+  const rWarn = core.evaluate(ex, st)
+  assert.equal(rWarn.decision, 'warn')
+  assert.ok(rWarn.hits.some((h) => h.rule === 'l4-rule1' && h.action === 'warn'))
+})
+
+test('exemptions：自动冷却决策 / 会话隔离 / 只取消 auto 豁免', async () => {
+  resetGuard()
+  const now = Date.now()
+  assert.equal(exemptions.autoCoolDecision({ hitTimes: [], now }).ok, false)
+  assert.equal(exemptions.autoCoolDecision({ hitTimes: [now - 2000, now - 1000, now], now, lastFailureAt: now - 60_000 }).ok, false)
+  const d = exemptions.autoCoolDecision({ hitTimes: [now - 2000, now - 1000, now], now })
+  assert.equal(d.ok, true)
+  assert.equal(d.hits, 3)
+  assert.throws(() => exemptions.createExemption({ ruleId: 'G14', sessionId: '*', by: 'auto', now, reason: 'x' }))
+  exemptions.createExemption({ ruleId: 'G14', sessionId: 's1', by: 'auto', now, reason: 'x' })
+  assert.equal(exemptions.isExempted('G14', 's1', now + 10), true)
+  assert.equal(exemptions.isExempted('G14', 's2', now + 10), false)
+  assert.equal(exemptions.cancelAutoExemptions({ sessionId: 's1', ruleIds: ['G14'], reason: 'tool-failure' }).length, 1)
+  assert.equal(exemptions.isExempted('G14', 's1', now + 10), false)
+  exemptions.createExemption({ ruleId: 'G14', sessionId: 's1', by: 'human', now, reason: 'human' })
+  assert.equal(exemptions.cancelAutoExemptions({ sessionId: 's1', ruleIds: ['G14'], reason: 'x' }).length, 0)
+  assert.equal(exemptions.isExempted('G14', 's1', now + 10), true)
+})
+
+test('独立检查结果回流：outcome 归因 + 无规则问题转草稿 + 幂等', async () => {
+  resetGuard()
+  const checksDir = path.join(guardDir, 'checks')
+  fs.mkdirSync(checksDir, { recursive: true })
+  fs.writeFileSync(path.join(checksDir, 'c1.json'), JSON.stringify({
+    ok: false,
+    points: ['检查 G14 误报'],
+    findings: [
+      { ruleId: 'G14', label: 'confirmed_fp', text: 'G14 误报' },
+      { text: '漏报 G5：写入敏感路径没拦' },
+      { text: '收尾前要核对交付物路径并确认无残留临时文件' },
+    ],
+  }), 'utf8')
+  const state = { ledger: { append: async (sessionId, ev) => { state.events.push({ ...ev, sessionId }) } }, autoCorrectionAt: new Map([['s1:G14', 0]]), events: [] }
+  const events = []
+  const r = await taskguard.ingestChecks(state, (e) => events.push(e))
+  assert.equal(r.ingested, 1)
+  assert.equal(r.outcomes, 2)
+  assert.ok(r.drafts >= 1)
+  const outcomes = state.events.filter((e) => e.kind === 'outcome')
+  assert.ok(outcomes.some((e) => e.ruleId === 'G14' && e.label === 'confirmed_fp' && e.phase === 'check'))
+  assert.ok(outcomes.some((e) => e.ruleId === 'G5' && e.label === 'missed'))
+  assert.equal(state.autoCorrectionAt.get('s1:G14') > 0, true)
+  const db = JSON.parse(fs.readFileSync(L4_FILE, 'utf8'))
+  assert.ok(db.drafts.some((d) => String(d.title).includes('收尾前要核对交付物路径')))
+  const before = state.events.length
+  const r2 = await taskguard.ingestChecks(state, () => {})
+  assert.equal(r2.ingested, 0)
+  assert.equal(state.events.length, before)
 })

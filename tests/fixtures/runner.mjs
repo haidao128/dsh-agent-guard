@@ -66,6 +66,17 @@ try {
   }
 } catch { /* 无效覆盖按无覆盖处理 */ }
 
+// L4 规则覆盖（L4 自动流转 gate 用）：整份 rules.l4.json 写进沙箱
+try {
+  const rawL4 = process.env.GUARD_REGRESSION_L4
+  if (rawL4) {
+    const parsed = JSON.parse(rawL4)
+    if (parsed && typeof parsed === 'object' && Array.isArray(parsed.drafts)) {
+      fs.writeFileSync(path.join(guardDir, 'rules.l4.json'), JSON.stringify({ version: 1, drafts: parsed.drafts }, null, 2) + '\n', 'utf8')
+    }
+  }
+} catch { /* 无效覆盖按无覆盖处理 */ }
+
 const project = fs.mkdtempSync(path.join(pickProjectBase(), 'guard-fx-proj-'))
 // 工作区外目标同样不能落在 /tmp|temp/ 下，否则 G15 会被临时路径豁免跳过。
 const outsideDir = fs.mkdtempSync(path.join(pickProjectBase(), 'guard-fx-out-'))
