@@ -12,6 +12,8 @@ DeepSeek Harness 的 Agent 安全护栏：**L1 工具调用前硬拦 + 账本 + 
 
 **0.3.1（v4.1 补齐）**：L4 草稿全自动流转——自动分类（有 pattern→规则；无 pattern→检查项池；仅 confirmed 证据才写错题本）、确定性 pattern 生成与固定负例/边界校验、语义去重、检查项累计 5 会话自动启用、draft→shadow→warn→block（`warn→block` 仍仅 `autoBlock` 开启）全链路受 `autonomy.enabled` 干跑/开启控制并写 `auto-decision`；会话级自动冷却（同规则 10 分钟内 ≥3 次无失败/纠正→by=auto 豁免 ≤24h，失败/纠正自动取消）；独立检查结果自动回流（`checks/*.json` → outcome 归因 + 无规则问题转草稿，幂等消费）；卡片页显示 shadow/检查项归属。自动变更仍走回归 gate 与配额。
 
+**0.3.2（v4.1 缺口补齐）**：新增 90 天账本历史回放（`lib/replay.js`；元数据类规则按全部轮转账本 + `featureSummary` 回放，模式类/L4 规则只认人工用例库）；新增默认关闭的 `autoBlockDemote`（非硬闸 block→warn）；归因覆盖率改按唯一 `callId` 统计；指标新增按任务画像、提醒型/防错型/ shadow 分列及上一窗口同期对比；L4 评估周期门（`lastL4EvalAt`）、每个 24h 评估周期规则/检查项合计至多 1 条变更、保守模式挡检查项自动启用；L4 自动变更写入 `autonomy.json` history，面板可一键恢复（`/api/dsh-agent-guard/l4/rollback`）；`task_brief`/`task_close` 的变更摘要改走通知队列（`consumeChangeSummary`：单条 ≤60 字、安全优先、24h 去重）；账本事件携带 `taskProfile`/`featureSummary` 供画像归因与回放使用。
+
 ## 做什么
 
 - **L1 工具调用前检查（G1–G17）**：凭据泄露、危险删除、保护路径写改、重启、路径越界等。硬闸（G1/G12/G13）判定与判据写死在 core.js、不依赖 `rules.json` 覆盖；其余规则按数据表定义，支持 `off / shadow / warn / block` 覆盖。`G14/G15/G17` 为 v9 新增 shadow 规则，`G16`（敏感文件外发）为 v9 新增初始 warn 规则。
@@ -26,7 +28,7 @@ DeepSeek Harness 的 Agent 安全护栏：**L1 工具调用前硬拦 + 账本 + 
 - **shadow 与会话豁免**：`shadow` 命中只记账不提示（不进误报率分母）；会话级豁免 `exemptions.json`（默认 TTL ≤24h，人类经卡片页/授权通道创建，或自动冷却创建 by=auto 的会话级豁免；失败/人工纠正自动取消自动豁免）。
 - **审批双端 hook**：`approval-sync.js` 包装 DSH 的 `approval` / `typertGateway` 服务（方案 2 核心补丁），配合 QQ 插件实现「桌面先批 → QQ 收起；QQ 先批 → 桌面卡取消」。
 - **卡片页**：GUI 右下角 🛡️ → `GET /api/dsh-agent-guard/report`（拦截/告警/失败/L4/错题榜）+ 护栏总开关 + 规则模式/规则覆盖面板 + L4 手动覆盖（手动确认/手动忽略，主流程自动流转不依赖它）。
-- **自动闭环（v4.1）**：账本事件 → outcome（confirmed_tp / confirmed_fp / missed；人工标注、task_close 弱证据、独立检查回流）→ 指标（`computeMetrics`：只认 confirmed 口径，unknown/suspected 不进分母；工具失败率仅背景趋势）→ `runAutonomyCycle` + `autoPromote` 周期执行；弱证据降级（仅 low/warn，需两窗口 `confirmed_tp=0、missed=0、命中≥weakMinHits`）、confirmed-fp 降级（两窗口 `confirmed_fp≥3`）、升格 shadow→warn（两周期 streak + `confirmed_tp≥5` + 固定集覆盖/用例库门槛）、L4 自动流转（draft→shadow→warn，回归 gate；检查项池累计 5 会话启用；仅 confirmed 写错题本）、自动冷却（10 分钟 ≥3 次无失败/纠正→会话级 24h 免打扰，失败/纠正自动取消）、安全回滚、回归集 gate（固定集 runner：`tests/fixtures/runner.mjs` 38 用例，18 危险 / 17 正常 / 3 shadow，L4 变更写沙箱 rules.l4.json 复验）；自动变更写 `autonomy.json` + 通知队列 `notices.json`（去重/TTL/队列上限），每轮系统提示最多展示 1 条（safety 优先），不自动抢主提示预算。复杂度超阈值进入保守模式（不升格）；人类在 `rules.json` 覆盖后自动摘除对应 autoPolicy 条目。
+- **自动闭环（v4.1）**：账本事件（含 `taskProfile`/`featureSummary`）→ outcome（confirmed_tp / confirmed_fp / missed；人工标注、task_close 弱证据、独立检查回流）→ 指标（`computeMetrics`：只认 confirmed 口径、覆盖率按唯一 callId 统计、按规则/画像/提醒-防错分开、与上一窗口同期对比；unknown/suspected 不进分母；工具失败率仅背景趋势）→ `runAutonomyCycle` + `autoPromote` 周期执行；弱证据降级（仅 low/warn，需两窗口 `confirmed_tp=0、missed=0、命中≥weakMinHits`）、confirmed-fp 降级（两窗口 `confirmed_fp≥3`；block→warn 需 `autoBlockDemote:true`，默认关）、升格 shadow→warn（两周期 streak + `confirmed_tp≥5` + 固定集覆盖/用例库/元数据类历史回放门槛）、L4 自动流转（draft→shadow→warn，回归 gate；每个 24h 评估周期至多 1 条（规则/检查项合计），保守模式挡自动启用/升格；检查项池累计 5 会话启用；仅 confirmed 写错题本）、自动冷却（10 分钟 ≥3 次无失败/纠正→会话级 24h 免打扰，失败/纠正自动取消）、安全回滚、回归集 gate（固定集 runner：`tests/fixtures/runner.mjs` 38 用例，18 危险 / 17 正常 / 3 shadow，L4 变更写沙箱 rules.l4.json 复验）；自动变更写 `autonomy.json` + 通知队列 `notices.json`（去重/TTL/队列上限），每轮系统提示与 task_brief/task_close 摘要共用同一队列规则（单条 ≤60 字、24h 去重、最多 1 条展示），不自动抢主提示预算。复杂度超阈值进入保守模式（不升格）；人类在 `rules.json` 覆盖后自动摘除对应 autoPolicy 条目。
 
 ## 要求
 
@@ -68,7 +70,7 @@ npm add dsh-agent-guard
 | `restore/` | G6 目标快照（总 20 份 / 200MB；普通 ≤10 份） |
 | `report.md` | 最新护栏报告 |
 | `checks/` | 独立检查 agent 的只读检查产物（唯一允许写入护栏目录的例外） |
-| `autonomy.json` | 自动闭环状态：`policy`（自动层动作与冷却）、`history`（变更/回滚记录）、`streak`、`quota`、`lastCycle`、`lastRegression`（v4.1） |
+| `autonomy.json` | 自动闭环状态：`policy`（自动层动作与冷却）、`history`（变更/回滚记录，含 L4 自动变更的 `before` 快照）、`streak`、`quota`、`lastCycle`、`lastRegression`、`lastL4EvalAt`（v4.1） |
 | `notices.json` | 自动变更通知队列与限流（`queue`/`suppressed`/`shown`，v4.1） |
 
 ### 错题本生命周期（v3.1）
@@ -81,7 +83,7 @@ npm add dsh-agent-guard
 
 ## 验收
 
-发布包只随包附带回归夹具 `tests/fixtures/`（自动闭环的 regress gate 运行时需要），不包含单测脚本；开发仓里的回归入口是 `npm test`（`tests/guard.test.mjs` + `tests/guard-autonomous.test.mjs`，覆盖规则校验/硬闸/预算/画像/豁免/账本轮转/快照 Provider/环境速查 + 自动闭环指标/降级/升格/回滚/通知/复杂度）。行为基线与变更清单见仓库根的 `baseline-v9.json`（包括人工误报用例库待回填项）。
+发布包只随包附带回归夹具 `tests/fixtures/`（自动闭环的 regress gate 运行时需要），不包含单测脚本；开发仓里的回归入口是 `npm test`（`tests/guard.test.mjs` + `tests/guard-autonomous.test.mjs`，覆盖规则校验/硬闸/预算/画像/豁免/账本轮转/快照 Provider/环境速查 + 自动闭环指标/降级/升格/回滚/通知/复杂度/历史回放/L4 周期门与恢复）。行为基线与变更清单见仓库根的 `baseline-v9.json`（包括人工误报用例库待回填项）。
 
 安装后冒烟验证：
 

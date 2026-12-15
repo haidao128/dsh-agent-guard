@@ -24,6 +24,7 @@ const exemptions = await import('../lib/exemptions.js')
 const taskguard = await import('../lib/taskguard.js')
 const mistakesMod = await import('../lib/mistakes.js')
 const ledgerMod = await import('../lib/ledger.js')
+const replay = await import('../lib/replay.js')
 
 const DAY = 24 * 60 * 60 * 1000
 const NOW = Date.now()
@@ -147,7 +148,7 @@ test('回归 gate 拒绝：候选停用，policy 不变', async () => {
 
 test('安全回滚：降级后出现 missed 立即恢复', async () => {
   resetGuard()
-  writeGuard({ autonomy: { enabled: true } })
+  writeGuard({ autonomy: { enabled: true, evalIntervalMs: 1 } })
   writeAutonomy(baseState({
     policy: { G2: { action: 'shadow', applied: true, fromAction: 'warn', since: NOW - 2 * DAY } },
   }))
@@ -333,10 +334,10 @@ test('L4 默认干跑 + 开启后 draft→shadow + 回归 gate 拦截', async ()
   assert.equal(fs.readFileSync(L4_FILE, 'utf8'), before)
   const evs = await ledgerMod.readLedgerAll(7, { now: NOW })
   assert.ok(evs.some((e) => e.kind === 'auto-decision' && e.ruleId === 'l4-rule1' && e.dryRun === true))
-  writeGuard({ autonomy: { enabled: true } })
+  writeGuard({ autonomy: { enabled: true, evalIntervalMs: 1 } })
   await l4.autoPromote(NOW, { events: [], regression: { ok: false, error: 'fail' } })
   assert.equal(JSON.parse(fs.readFileSync(L4_FILE, 'utf8')).drafts[0].state, 'draft')
-  await l4.autoPromote(NOW, { events: [], regression: OK_REG() })
+  await l4.autoPromote(NOW + 1000, { events: [], regression: OK_REG() })
   const db = JSON.parse(fs.readFileSync(L4_FILE, 'utf8'))
   assert.equal(db.drafts[0].state, 'shadow')
   const evs2 = await ledgerMod.readLedgerAll(7, { now: NOW })
@@ -471,4 +472,156 @@ test('独立检查结果回流：outcome 归因 + 无规则问题转草稿 + 幂
   const r2 = await taskguard.ingestChecks(state, () => {})
   assert.equal(r2.ingested, 0)
   assert.equal(state.events.length, before)
+})
+
+test('callId 覆盖率：同一 callId 多规则只算一个分母', () => {
+  const s = autonomy.summarizeEntries([
+    { callId: 'c1', ruleId: 'G2', action: 'warn', label: 'confirmed_tp' },
+    { callId: 'c1', ruleId: 'G5', action: 'warn', label: 'unknown' },
+    { callId: 'c2', ruleId: 'G2', action: 'warn', label: 'unknown' },
+  ])
+  assert.equal(s.hits, 3)
+  assert.equal(s.uniqueCalls, 2)
+  assert.equal(s.confirmedCalls, 1)
+  assert.equal(s.coverage, 0.5)
+})
+
+test('computeMetrics：byProfile / 提醒防错分列 / 上一窗口趋势', () => {
+  resetGuard()
+  const events = [
+    { ...mkHit('block', 'p1', 'G5', 'block', NOW - DAY), taskProfile: 'coding' },
+    mkOutcome('p1', 'G5', 'confirmed_tp', NOW - DAY + 1000),
+    { ...mkHit('warn', 'p2', 'G4', 'warn', NOW - DAY), taskProfile: 'coding' },
+    { ...mkHit('warn', 'old1', 'G4', 'warn', NOW - 10 * DAY), taskProfile: 'novel' },
+  ]
+  const m = autonomy.computeMetrics(events, NOW, { windowDays: 7 })
+  assert.equal(m.byProfile.coding.hits, 2)
+  assert.equal(m.byKind.prevent.hits, 1)
+  assert.equal(m.byKind.remind.hits, 1)
+  assert.equal(m.previous.totalHits, 1)
+  assert.equal(m.previous.byProfile.novel.hits, 1)
+})
+
+test('历史回放：元数据类可回放并去重，模式类不可回放', () => {
+  assert.equal(replay.replayClassOf('G5').replayable, true)
+  assert.equal(replay.replayClassOf('G1').replayable, false)
+  assert.equal(replay.replayClassOf('l4-rule1', { pattern: 'x' }).replayable, false)
+  const events = []
+  for (let i = 0; i < 20; i++) {
+    events.push({ ...mkHit('shadow-hit', 'r' + i, 'G5', 'shadow', NOW - DAY), featureSummary: { kind: 'command', riskyDeleteCount: 1 } })
+  }
+  events.push({ ...mkHit('shadow-hit', 'r0', 'G5', 'shadow', NOW - DAY + 1000), featureSummary: { kind: 'command', riskyDeleteCount: 1 } })
+  for (let i = 0; i < 5; i++) events.push(mkOutcome('r' + i, 'G5', 'confirmed_tp', NOW - 1000))
+  const rep = replay.replayRule('G5', { events, now: NOW })
+  assert.equal(rep.applicable, true)
+  assert.equal(rep.hits, 20)
+  assert.equal(rep.uniqueCalls, 20)
+  assert.equal(rep.confirmedTp, 5)
+  assert.equal(rep.ok, true)
+})
+
+test('升格 shadow→warn：元数据规则可用历史回放替代固定集/用例库', async () => {
+  resetGuard()
+  writeGuard({ autonomy: { enabled: true, upgradeMinConfirmedTp: 5, upgradeMinHits: 20, minEvalCycles: 2 } })
+  writeAutonomy(baseState({ policy: { G15: { action: 'shadow', applied: true, fromAction: 'shadow', since: NOW - 3 * DAY } } }))
+  const events = []
+  for (let i = 0; i < 20; i++) {
+    events.push({ ...mkHit('shadow-hit', 'rr' + i, 'G15', 'shadow', NOW - DAY), featureSummary: { kind: 'write', outsideWriteCount: 1 } })
+  }
+  for (let i = 0; i < 5; i++) events.push(mkOutcome('rr' + i, 'G15', 'confirmed_tp', NOW - 1000))
+  const r1 = await autonomy.runAutonomyCycle({ now: NOW, events, regression: OK_REG(), force: true })
+  assert.equal(r1.mode, 'noop')
+  const r2 = await autonomy.runAutonomyCycle({ now: NOW, events, regression: OK_REG(), force: true })
+  assert.equal(r2.mode, 'applied')
+  assert.equal(autonomy.loadAutonomyState().policy.G15.action, 'warn')
+})
+
+test('block→warn 降级默认关闭，开启 autoBlockDemote 后才生效', async () => {
+  resetGuard()
+  const events = []
+  for (const win of [10, 2]) {
+    for (let i = 0; i < 3; i++) {
+      const t = NOW - win * DAY + i * 1000
+      events.push(mkHit('warn', `b${win}-${i}`, 'G5', 'warn', t))
+      events.push(mkOutcome(`b${win}-${i}`, 'G5', 'confirmed_fp', t + 500))
+    }
+  }
+  writeGuard({ autonomy: { enabled: true } })
+  writeAutonomy(baseState({ policy: { G5: { action: 'block', applied: true, fromAction: 'warn', since: NOW - 5 * DAY } } }))
+  const r0 = await autonomy.runAutonomyCycle({ now: NOW, events, regression: OK_REG(), force: true })
+  assert.equal(r0.mode, 'noop')
+  assert.equal(autonomy.loadAutonomyState().policy.G5.action, 'block')
+  resetGuard()
+  writeGuard({ autonomy: { enabled: true, autoBlockDemote: true } })
+  writeAutonomy(baseState({ policy: { G5: { action: 'block', applied: true, fromAction: 'warn', since: NOW - 5 * DAY } } }))
+  const r1 = await autonomy.runAutonomyCycle({ now: NOW, events, regression: OK_REG(), force: true })
+  assert.equal(r1.mode, 'applied')
+  assert.equal(autonomy.loadAutonomyState().policy.G5.action, 'warn')
+})
+
+test('task_brief/close 变更摘要消费通知队列（安全优先、同队列去重）', () => {
+  resetGuard()
+  writeGuard({})
+  autonomy.enqueueNotice({ ruleId: 'G2', fromAction: 'warn', toAction: 'shadow', now: NOW })
+  autonomy.enqueueNotice({ ruleId: 'G5', fromAction: 'shadow', toAction: 'warn', priority: 'safety', now: NOW + 1 })
+  const s = autonomy.consumeChangeSummary(NOW + 2)
+  assert.ok(s.includes('G5'))
+  assert.ok(!autonomy.peekNotices(NOW + 3).items.some((x) => x.ruleId === 'G5'))
+  assert.equal(autonomy.consumeChangeSummary(NOW + 4).includes('G2'), true)
+})
+
+test('L4 评估周期门：同一周期内重启不重复累计', async () => {
+  resetGuard()
+  writeGuard({ autonomy: { enabled: true } })
+  writeL4([ruleDraft()])
+  await l4.autoPromote(NOW, { events: [], regression: OK_REG() })
+  assert.equal(JSON.parse(fs.readFileSync(L4_FILE, 'utf8')).drafts[0].state, 'shadow')
+  assert.equal(autonomy.loadAutonomyState().lastL4EvalAt, NOW)
+  await l4.autoPromote(NOW + 1000, { events: [], regression: OK_REG() })
+  assert.equal(autonomy.loadAutonomyState().lastL4EvalAt, NOW)
+})
+
+const checklistDraft = (over = {}) => ({
+  id: 'l4-check1', title: '收尾前核对交付物是否齐全并确认无残留临时文件', evidence: '',
+  pattern: '', patternCandidate: '', destination: 'checklist', semanticKey: 'l4:check1', experienceId: 'l4-check1',
+  action: 'checklist', state: 'draft', createdAt: new Date(NOW - 2 * DAY).toISOString(),
+  hits: 0, falsePositives: 0, confirmedTp: 0, shadowHits: 0, confirmedFp: 0, missed: 0,
+  provenance: { confirmed: false }, supportSessions: ['s1', 's2', 's3', 's4', 's5'], supportCount: 5, ...over,
+})
+
+test('L4 每周期最多 1 条：规则与检查项合计', async () => {
+  resetGuard()
+  writeGuard({ autonomy: { enabled: true, evalIntervalMs: 1 } })
+  writeL4([ruleDraft(), checklistDraft()])
+  await l4.autoPromote(NOW, { events: [], regression: OK_REG() })
+  const db = JSON.parse(fs.readFileSync(L4_FILE, 'utf8'))
+  const rule = db.drafts.find((d) => d.id === 'l4-rule1')
+  const check = db.drafts.find((d) => d.id === 'l4-check1')
+  assert.equal(rule.state, 'shadow')
+  assert.equal(check.state, 'draft')
+})
+
+test('L4 保守模式：自动启用检查项也被拦截', async () => {
+  resetGuard()
+  writeGuard({ autonomy: { enabled: true, evalIntervalMs: 1 } })
+  writeAutonomy(baseState({ conservative: true }))
+  writeL4([checklistDraft()])
+  await l4.autoPromote(NOW, { events: [], regression: OK_REG() })
+  const db = JSON.parse(fs.readFileSync(L4_FILE, 'utf8'))
+  assert.equal(db.drafts[0].state, 'draft')
+})
+
+test('L4 自动变更一键恢复：面板回滚还原草稿状态', async () => {
+  resetGuard()
+  writeGuard({ autonomy: { enabled: true, evalIntervalMs: 1 } })
+  writeL4([ruleDraft()])
+  await l4.autoPromote(NOW, { events: [], regression: OK_REG() })
+  const st = autonomy.loadAutonomyState()
+  const h = (st.history || []).find((x) => x.kind === 'l4-change' && x.ruleId === 'l4-rule1')
+  assert.ok(h)
+  assert.equal(JSON.parse(fs.readFileSync(L4_FILE, 'utf8')).drafts[0].state, 'shadow')
+  const rb = await l4.rollbackL4Change(h.id, { now: NOW + 2000 })
+  assert.equal(rb.ruleId, 'l4-rule1')
+  assert.equal(JSON.parse(fs.readFileSync(L4_FILE, 'utf8')).drafts[0].state, 'draft')
+  assert.ok(autonomy.loadAutonomyState().history.some((x) => x.kind === 'l4-manual-rollback' && x.refId === h.id))
 })
