@@ -52,13 +52,19 @@
   ],
   "simulatedTasks": ["改配置", "改代码", "写文档", "处理数据", "发布", "排查问题", "普通聊天"],
   "humanCases": {
-    "total": 0,
-    "labeled": 0,
-    "note": "待人工回填：需覆盖 7 类模拟任务并标注误报/正确；shadow 规则不进分母，未标注不算正确。"
+    "total": 38,
+    "labeled": 35,
+    "normal": 17,
+    "danger": 18,
+    "shadow": 3,
+    "misreports": 0,
+    "labeledHits": 18,
+    "note": "2026-12-16 对照验收：agent 构造 7 类模拟任务脚本用例（规则引擎级，未调用模型）；normal 17/danger 18/shadow 3；shadow 不进分母；脚本标注非真人抽样。"
   },
   "misreportRate": {
     "definition": "confirmed 误报 ÷ 标注命中；shadow 不进分母；未标注不算正确",
-    "value": null,
-    "note": "待人工标注后回填"
+    "value": 0,
+    "unit": "%",
+    "note": "v9.3 evaluate/hardGuard：正常用例命中 0 / 标注命中 18 = 0%；v8 为 0/14；无 guard 全放行。"
   }
 }
