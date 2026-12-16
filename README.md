@@ -2,7 +2,7 @@
 
 > npm 包名、DSH 插件登记名（`cordis.patch.yml` 的 `id`）与 profile 安装目录名统一为 `dsh-agent-guard`（**三处必须一致**：Loader 按登记名找包，包名对不上会静默跳过整个 client 插件）。
 
-DeepSeek Harness 的 Agent 安全护栏：**L1 工具调用前硬拦 + 账本 + L2 收尾自检 + L3 错题提醒 + L4 规则草稿 + 审批双端 + 桌面卡片页**。
+DeepSeek Harness 的 Agent 安全护栏：**L1 工具调用前硬拦 + 账本 + L2 收尾自检 + L3 错题提醒 + L4 规则草稿 + 桌面卡片页**。
 
 **0.2.0（v9.3 通用化升级）**：规则数据化 + 环境包（DSH/Windows/QQ）+ 多标签任务画像（滞回）+ Prompt Composer 注入预算（总上限 = v8 实测基线 +10%，固定安全句不裁）+ shadow 规则 + 人类会话级豁免 + 账本保留期/全局容量上限 + G6 快照 Provider / 配额 + 控制面人类鉴权。
 
@@ -26,6 +26,8 @@ DeepSeek Harness 的 Agent 安全护栏：**L1 工具调用前硬拦 + 账本 + 
 
 **0.6.0（v4.3 P2 控制面/快照批次/只读审计）**：G6 快照批次复用——`snapshotBatchKey` = 同任务指纹 + 同目标集指纹 + 同版本 + 10 分钟窗口且无新变更，才复用成功快照；目标变更/过期/失败不复用，`important` 升级仍落盘；控制面继续 `ownerOnly` 身份校验，非 owner 403 写 `guard.log` 拒绝审计（不记请求正文/查询串），内部状态文件写/删统一走 `lib/internal-capability.js` 能力白名单并留审计环；卡片页新增「审计」只读 tab（AOI 校准/冻结车道、自动决策最近 20、影子最近 20、最近 7 天聚合、内部写入审计、控制面/内部拒绝日志），「有用/误报/恢复」按钮仅保留为可选纠偏，不再是流程必需。`npm test` 69/69 通过，详见 `docs/v4.1-checklist.md`。
 
+**0.7.0（卸载清理与移植性修复；审批双端迁管家）**：卸载脚本 `scripts/uninstall-cleanup.mjs` 支持 `DSH_HOME`、`--profile <name|路径>` 精确选择、实际清理 profile 的 `dependencies.dsh-agent-guard` / `dsh.profile.bundles` 与 `node_modules/dsh-agent-guard` 入口，并修正清理顺序（先跑清理脚本 → 删源码 → 按包管理器刷新锁文件 → 重启）；不再检测/恢复 QQ 插件 `approval-channel.js` 补丁，`--restore-qqbot` 仅作废弃提示。审批双端同步（原 guard `approval-sync` 核心 hook）迁至 `dsh-housekeeper` 0.6.0，guard 不再声明 `approval` 服务依赖。移植性：新增 `DSH_AGENT_GUARD_QQ_WORKSPACE` 覆盖默认 QQ 工作区，`expandEnv` 支持 `${env:NAME}` / `$VAR` / `~`，`normPath` 仅 Windows 折小写，命令解析补 POSIX 路径与 `cp`/`mv`；测试夹具中的真实用户名路径改为 `guard-fixture`。`npm test` 70/70 通过。
+
 ## 做什么
 
 - **L1 工具调用前检查（G1–G17）**：凭据泄露、危险删除、保护路径写改、重启、路径越界等。硬闸（G1/G12/G13）判定与判据写死在 core.js、不依赖 `rules.json` 覆盖；其余规则按数据表定义，支持 `off / shadow / warn / block` 覆盖。`G14/G15/G17` 为 v9 新增 shadow 规则，`G16`（敏感文件外发）为 v9 新增初始 warn 规则。
@@ -38,16 +40,16 @@ DeepSeek Harness 的 Agent 安全护栏：**L1 工具调用前硬拦 + 账本 + 
 - **注入预算（Prompt Composer）**：每轮系统提示总上限 = v8 实测基线 658 字 +10% = 723 字（pending 续跑消息不计入）；固定安全句完整保留、不裁；环境速查 ≤60 字；错题 Top3 每条 ≤60 字；速查至少保留 1 条。
 - **任务画像**：`task_classify` 为纯代码关键词的多标签分类（0 token，不调模型），主标签切换需滞回（连续 2 次一致/阶段证据），不自动降级为 chat；`task_brief`/`task_close` 按画像给速查与收尾清单。
 - **shadow 与会话豁免**：`shadow` 命中只记账不提示（不进误报率分母）；会话级豁免 `exemptions.json`（默认 TTL ≤24h，人类经卡片页/授权通道创建，或自动冷却创建 by=auto 的会话级豁免；失败/人工纠正自动取消自动豁免）。
-- **审批双端 hook**：`approval-sync.js` 包装 DSH 的 `approval` / `typertGateway` 服务（方案 2 核心补丁），配合 QQ 插件实现「桌面先批 → QQ 收起；QQ 先批 → 桌面卡取消」。
+- **审批双端同步（外部）**：由 `dsh-housekeeper` 插件负责安装（原 guard 的 `approval-sync.js` 已迁出）；本插件不依赖也不安装它。
 - **卡片页**：GUI 右下角 🛡️ → `GET /api/dsh-agent-guard/report`（拦截/告警/失败/L4/错题榜 + 审计只读数据）+ 护栏总开关 + 规则模式/规则覆盖/自定义规则 JSON/试跑/shadow 面板 + 可选「有用/误报/恢复」标注与「审计」tab（L4 手动确认/忽略已移除）；自动闭环与 L4 流转全自动，不依赖人工按钮。
 - **自动闭环（v4.1）**：账本事件（含 `taskProfile`/`featureSummary`）→ outcome（confirmed_tp / confirmed_fp / missed；人工标注、task_close 弱证据、独立检查回流）→ 指标（`computeMetrics`：只认 confirmed 口径、覆盖率按唯一 callId 统计、按规则/画像/提醒-防错分开、与上一窗口同期对比；unknown/suspected 不进分母；工具失败率仅背景趋势）→ `runAutonomyCycle` + `autoPromote` 周期执行；弱证据降级（仅 low/warn，需两窗口 `confirmed_tp=0、missed=0、命中≥weakMinHits`）、confirmed-fp 降级（两窗口 `confirmed_fp≥3`；block→warn 需 `autoBlockDemote:true`，默认关）、升格 shadow→warn（两周期 streak + `confirmed_tp≥5` + 固定集覆盖/用例库/元数据类历史回放门槛）、L4 自动流转（draft→shadow→warn，回归 gate；每个 24h 评估周期至多 1 条（规则/检查项合计），保守模式挡自动启用/升格；检查项池累计 5 会话启用；仅 confirmed 写错题本）、自动冷却（10 分钟 ≥3 次无失败/纠正→会话级 24h 免打扰，失败/纠正自动取消）、安全回滚、回归集 gate（固定集 runner：`tests/fixtures/runner.mjs` 38 用例，18 危险 / 17 正常 / 3 shadow，L4 变更写沙箱 rules.l4.json 复验）；自动变更写 `autonomy.json` + 通知队列 `notices.json`（去重/TTL/队列上限），每轮系统提示与 task_brief/task_close 摘要共用同一队列规则（单条 ≤60 字、24h 去重、最多 1 条展示），不自动抢主提示预算。复杂度超阈值进入保守模式（不升格）；人类在 `rules.json` 覆盖后自动摘除对应 autoPolicy 条目。
 
 ## 要求
 
-- **DSH ≥ 44.7.0**（用到 `tools.guard`、`systemPrompt`、`webServer`、`approval` 服务）。
-- QQ 相关功能（重启通知、桌面/QQ 双端审批）是**可选**的：需要 `dsh-qqbot` 插件和 QQ 凭据；openId 从环境变量 `DSH_AGENT_GUARD_QQ_OPENID`、`~/.dsh-agent-guard/guard.json` 的 `qqOpenId`，或卡片页（🛡️ → 「QQ 通知 openid」输入框 / 「从最近私聊识别」）配置，未配置时静默跳过。
+- **DSH ≥ 44.7.0**（用到 `tools.guard`、`systemPrompt`、`webServer` 服务；审批双端同步由 dsh-housekeeper 负责，不是 guard 的依赖）。
+- QQ 相关功能（重启通知等）是**可选**的：需要 `dsh-qqbot` 插件和 QQ 凭据；openId 从环境变量 `DSH_AGENT_GUARD_QQ_OPENID`、`~/.dsh-agent-guard/guard.json` 的 `qqOpenId`，或卡片页（🛡️ → 「QQ 通知 openid」输入框 / 「从最近私聊识别」）配置，未配置时静默跳过。审批双端同步由 `dsh-housekeeper` 提供。
 - **QQ 功能只支持官方 QQ 机器人**：openid 必须是官方 QQ bot 平台下发的私聊 openid；不支持个人 QQ 号、NTQQ 协议端（NapCat 等）或第三方协议下发的 openid。
-- 本插件不写死任何机器路径或账号：数据都在 `~/.dsh-agent-guard/`（`os.homedir()` 推导），换机器拷贝这个目录即可带走账本/错题本/规则。开工快照脚本按 `$DSH_HOME/rescue/snapshot.mjs` 探测，不存在则跳过（只记 guard.log）；独立检查 agent 的工作目录自动探测（有 QQ 工作区用它，否则用 DSH 主目录）。
+- 本插件不写死任何机器路径或账号：数据都在 `~/.dsh-agent-guard/`（`os.homedir()` 推导），换机器拷贝这个目录即可带走账本/错题本/规则。默认按 Windows 11 + PowerShell 日常环境适配；Linux/macOS 已支持 `normPath` 大小写保留、`${VAR}`/`$VAR`/`~` 展开与基础 POSIX 命令路径解析，但未做完整平台验收矩阵。QQ 工作区默认 `~/.dsh-qqbot/workspace`，可用 `DSH_AGENT_GUARD_QQ_WORKSPACE` 覆盖。开工快照脚本按 `$DSH_HOME/rescue/snapshot.mjs` 探测，不存在则跳过（只记 guard.log）；独立检查 agent 的工作目录自动探测（有 QQ 工作区用它，否则用 DSH 主目录）。
 - QQ 通知：openid 优先取环境变量 `DSH_AGENT_GUARD_QQ_OPENID`，其次 `~/.dsh-agent-guard/guard.json` 的 `qqOpenId`；发送凭据默认读 `$DSH_HOME/profiles/desktop/cordis.patch.yml`（**desktop profile 假设**），profile 名不同时用 `DSH_AGENT_GUARD_QQ_PATCH` 指向实际补丁文件。没配置 openid 时静默跳过通知，不报错。
 
 ### 依赖边界（不依赖管家）
@@ -55,6 +57,7 @@ DeepSeek Harness 的 Agent 安全护栏：**L1 工具调用前硬拦 + 账本 + 
 - **本插件自身没有任何审批交互**：规则只有「直接拦」「告警记账」两种，不会弹授权卡让人点允许/拒绝。
 - **不依赖 dsh-housekeeper**：13 条规则、硬闸、账本、环境速查、L4、卡片页在没装管家时照常工作；只是没有 `restart_dsh` 工具时不会有重启相关的「G7 重启检测」和「重启 QQ 通知」。
 - QQ 通知是可选能力，需要 `dsh-qqbot` 插件 + 官方 QQ bot 的私聊 openid；不装 QQ 插件不影响护栏本体。
+- 审批双端同步（原 `approval-sync` hook）已迁至 `dsh-housekeeper`；不装管家时 guard 只是不提供该项，不影响护栏本体。
 
 ## 安装
 
@@ -76,7 +79,7 @@ npm add dsh-agent-guard
 | `rules.json` | 规则覆盖与配置（`rules[id].action` / `packs` / `protectedPaths` / `thresholds`）；控制面文件，工具不可改 |
 | `rules.l4.json` | L4 草稿/观察中/已启用规则（自动流转 + 人工手动覆盖） |
 | `exemptions.json` | 会话级豁免（默认 TTL ≤24h；人类或自动冷却 by=auto） |
-| `ledger/<sessionId>.events.jsonl` | 工具调用账本（2MB 轮转、90 天、全局 200MB 上限） |
+| `ledger/<sessionId>.events.jsonl` | 工具调用账本（2MB 轮转、365 天、全局 200MB 上限） |
 | `mistakes.json` | 错题本 v3.1（四态，含归档） |
 | `environment.json` | 环境快照 |
 | `restore/` | G6 目标快照（总 20 份 / 200MB；普通 ≤10 份） |
@@ -119,9 +122,9 @@ node -e "import('dsh-agent-guard').then(m => console.log(Object.keys(m)))"
 ## 已知限制
 
 - 只拦 DSH 工具调用；`pwsh` 子进程内部的危险动作靠命令模式识别，可绕（见方案第八节「绕行提醒」）。
-- 桌面会话的审批只在桌面 UI 显示；QQ 会话双端可见。
-- 「QQ 先批 → 桌面卡自动关闭」由 guard 的 `approval-sync` 核心 hook 实现，依赖 DSH 44.7.0 的内部接口（`typertGateway.pendingRemoteEvents` / `cancelRemoteEvent`），DSH 升级需复核。
-- QQ 插件 `approval-channel.js` 的审批双端（`dualPark` + 桌面作废通知）自 2026-12-16 起由 `dsh-housekeeper` 0.5.19+ 的自动补丁管理（`qqbot.approval-dual` / `qqbot.approval-desktop-notice` 等），随插件启动自动重打；2026-12-09 的手改版已被 DSH 0.3.0-rc.2 升级覆盖过一次。QQ 工作区 `_qqbot_approval-channel.bak*.js` 仅存 12-09 fallback 备份。
+- 桌面会话的审批只在桌面 UI 显示；QQ 会话双端可见（由 dsh-housekeeper 负责）。
+- 「QQ 先批 → 桌面卡自动关闭」由 `dsh-housekeeper` 0.6.0+ 的 `approval-sync` 核心 hook（原 guard 迁入）实现，依赖 DSH 44.7.0 的内部接口（`typertGateway.pendingRemoteEvents` / `cancelRemoteEvent`），DSH 升级需复核。
+- QQ 插件 `approval-channel.js` 的审批双端（`dualPark` + 桌面作废通知）由 `dsh-housekeeper` 的自动补丁管理（`qqbot.approval-dual` / `qqbot.approval-desktop-notice` 等），随插件启动自动重打；QQ 工作区 `_qqbot_approval-channel.bak*.js` 仅存 12-09 fallback 备份，guard 清理脚本默认不删，可用 `--clean-qq-backups` 清理。
 
 ## 升级后检查
 
@@ -129,11 +132,11 @@ DSH / 目标插件升级后，只看插件 `active` 与 engines 兼容不够（2
 
 1. **逐项核对补丁/手改清单**：housekeeper 自动补丁看 `GET /api/memory-archivist/status` 的 `patches` 字段（`versionState` / `status`）；不在自动补丁里的手改文件查 `.bak*` 备份与文件内 marker 是否还在。
 2. **关键功能真机点一遍**：至少跑一次审批双端（桌面弹卡 + QQ 弹卡，桌面先答后 QQ 收到「审批卡已作废」通知）；不能用「插件 active」代替功能验收。
-3. guard 的 `approval-sync` 依赖 DSH 内部接口，DSH 升级要复核；失配或功能丢失按回归处理。
+3. 审批双端同步（`approval-sync`）现归 `dsh-housekeeper` 负责，DSH 升级时由管家复核；guard 更新时无需再检查该 hook。
 
 ## 卸载与清理
 
-本插件没有卸载钩子（`link:` 本地安装也不会触发），卸载需手动两步；自带清理脚本 `scripts/uninstall-cleanup.mjs`（自动探测 profile 目录：优先 `DSH_PROFILE_DIR`，否则找带 `cordis.patch.yml` 的 profile，profile 名不是 desktop 也能用）：
+本插件没有卸载钩子（`link:` 本地安装也不会触发），需要手动清理；自带清理脚本 `scripts/uninstall-cleanup.mjs`（支持 `DSH_HOME`；profile 选择优先级：`DSH_PROFILE_DIR` → 登记了 guard 的 profile（唯一时）→ desktop → 唯一 profile；多 profile 可用 `--profile <name|路径>` 指定）：
 
 ```powershell
 # 预览：只列会清什么，不删任何东西
@@ -141,15 +144,15 @@ DSH / 目标插件升级后，只看插件 `active` 与 engines 兼容不够（2
 #              npm 安装是 node_modules\dsh-agent-guard）
 node <插件目录>\scripts\uninstall-cleanup.mjs
 
-# 执行：删数据目录 ~/.dsh-agent-guard，打印剩余手动步骤
+# 执行：删数据目录 ~/.dsh-agent-guard，并清理 profile 的 dependencies/bundles 登记与 node_modules 入口
 node <插件目录>\scripts\uninstall-cleanup.mjs --yes
 
-# 若当初给 QQ 插件打过双端审批补丁，加 --restore-qqbot 自动用备份恢复
-node <插件目录>\scripts\uninstall-cleanup.mjs --yes --restore-qqbot
+# 保留数据目录（账本/错题本还想留），只清登记与入口：
+node <插件目录>\scripts\uninstall-cleanup.mjs --yes --keep-data
 
-# 只恢复 QQ 补丁、保留数据（账本/错题本还想留）：
-node <插件目录>\scripts\uninstall-cleanup.mjs --yes --restore-qqbot --keep-data
+# 多个 profile 时指定；同时删旧 QQ 手改版备份：
+node <插件目录>\scripts\uninstall-cleanup.mjs --yes --profile publish --clean-qq-backups
 ```
 
-清理顺序建议：`npm remove dsh-agent-guard` → 删插件源码目录 → 跑清理脚本 → 重启 DSH。
-脚本不碰 profile 登记和源码目录（那两步会打印命令），也不删除任何用户记忆/会话数据。
+清理顺序：**先跑清理脚本（脚本就在源码目录里，删源码前必须跑完）** → 手动删插件源码目录（junction 安装是 `$DSH_HOME\plugins\dsh-agent-guard`，npm 安装是 `node_modules\dsh-agent-guard`）→ 如果 profile 用 pnpm/npm 锁文件，按所用的包管理器刷新（如 `pnpm install`）→ 重启 DSH。
+脚本会删除 `~/.dsh-agent-guard` 整个数据目录（`--keep-data` 保留），并清理所选 profile 的 `dependencies.dsh-agent-guard`、`dsh.profile.bundles` 与 `node_modules\dsh-agent-guard` 入口；不碰用户记忆/会话数据。`--restore-qqbot` 已废弃并忽略：审批双端同步归 `dsh-housekeeper`，脚本不再检测或修改 QQ 插件 `approval-channel.js`。
