@@ -151,7 +151,7 @@ test('账本聚合：幂等、AOI 按天、warn-suppressed 计数、outcome arch
 })
 
 test('Ledger 钩子：append 后 onAppend；prune 删除前调用 beforePrune', async () => {
-  const root = path.join(tmp, 'ledger-hook-test')
+  const root = path.join(guardDir, 'ledger', 'ledger-hook-test')
   fs.mkdirSync(root, { recursive: true })
   const order = []
   let appended = 0

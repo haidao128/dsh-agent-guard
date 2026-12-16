@@ -225,7 +225,7 @@ test('core: G1 占位符不误拦、真实形态仍硬拦', () => {
 })
 
 test('ledger: 轮转读取 + 事件字段（eventId/policyVersion）', async () => {
-  const l = new Ledger(path.join(tmp, 'ledger-test'), { maxBytes: 1024, maxTotalBytes: 100000, retentionDays: 90 })
+  const l = new Ledger(path.join(paths.LEDGER_DIR, 'ledger-test'), { maxBytes: 1024, maxTotalBytes: 100000, retentionDays: 90 })
   for (let i = 0; i < 6; i++) await l.append('s1', { kind: 'result', i, payload: 'x'.repeat(300) })
   const recent = await l.readRecent('s1', 3)
   assert.equal(recent.length, 3)

@@ -1,6 +1,6 @@
 {
   "name": "dsh-agent-guard",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "type": "module",
   "description": "DSH Agent 护栏：工具调用前自动拦截（凭据泄露 / 危险删除 / 保护路径 / 重启），数据驱动规则包 + Prompt Composer 注入预算 + 账本/错题本 + 审批双端 + 桌面卡片页。",
   "keywords": [
@@ -17,7 +17,7 @@
   ],
   "main": "lib/index.js",
   "scripts": {
-    "test": "node --test tests/guard.test.mjs tests/guard-autonomous.test.mjs tests/guard-acceptance.test.mjs tests/guard-v4.3-p0.test.mjs tests/guard-v4.3-p1.test.mjs"
+    "test": "node --test tests/guard.test.mjs tests/guard-autonomous.test.mjs tests/guard-acceptance.test.mjs tests/guard-v4.3-p0.test.mjs tests/guard-v4.3-p1.test.mjs tests/guard-v4.3-p2.test.mjs"
   },
   "exports": {
     ".": "./lib/index.js",
