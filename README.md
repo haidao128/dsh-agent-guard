@@ -22,6 +22,8 @@ DeepSeek Harness 的 Agent 安全护栏：**L1 工具调用前硬拦 + 账本 + 
 
 **0.4.0（v4.3 P0 算法底座）**：新增 `lib/outcome-inference.js`（AOI 自动证据推断：下游独立信号 → `auto_tp/auto_fp/uncertain`，时间衰减、规则分层、漂移自动冻结/恢复；显式人工标注仅作可选高权重校准，不再是必需）；新增 `lib/aggregate.js`（账本按日幂等聚合 + 风险域/任务画像分桶 + outcome 独立归档；原始账本 prune 前先聚合）；账本原始保留期 90→365 天，容量清理保留 72h 宽限期；新增 `lib/throttle.js`（规则×目标类别键，severity 分层：high 不节流、medium 冷却一次、low 收尾聚合；`task_close` 自动输出被抑制告警汇总）；每轮画像重评（工具结果后重算、连续两轮一致才切换、round 画像不覆盖 task_brief 主画像、变化写 `profile-change` 事件）；自动动作接入共享配额与 AOI 升降证据。`npm test` 61/61 通过。
 
+**0.5.0（v4.3 P1 学习闭环与注入收尾）**：L3 错题自动进 L4 闭环（跨 ≥3 会话或同错 ≥5 次 → 自动草稿，按 semanticKey 去重）；L4 规则容量闸门（通用 20 / 环境 10，超限按效用换位降 shadow）与连续两周期零曝光淘汰候选；`task_brief` Top5 本会话去重后系统提示 Top3 不再重复；`task_close` 自动把画像专属清单合并进六项自检（去重、总上限 10，保留必填语义）；后置检查（失败退出码 / 写后读回 / 临时残留，只提示不拦截，写 `post-check` 账本事件）；环境探测状态机（`lib/env-probe.js`：连续成功两轮自动启用、失败默认不启用并一次性提示、失败退避重试、人工覆盖优先）；规则声明化补齐（`lib/custom-rules.js` 自定义规则工具/路径/命令/文本/严重度/动作，**只进 shadow/自动验证管道、不直接生效、不覆盖硬闸**；`/rules/trial` 只读试跑；`/rules/shadow` 最近 20 条；卡片页自定义规则 JSON/试跑/shadow 列表与「有用/误报」标注、探测状态展示）。`npm test` 65/65 通过。
+
 ## 做什么
 
 - **L1 工具调用前检查（G1–G17）**：凭据泄露、危险删除、保护路径写改、重启、路径越界等。硬闸（G1/G12/G13）判定与判据写死在 core.js、不依赖 `rules.json` 覆盖；其余规则按数据表定义，支持 `off / shadow / warn / block` 覆盖。`G14/G15/G17` 为 v9 新增 shadow 规则，`G16`（敏感文件外发）为 v9 新增初始 warn 规则。
@@ -29,7 +31,7 @@ DeepSeek Harness 的 Agent 安全护栏：**L1 工具调用前硬拦 + 账本 + 
 - **账本**：每次工具调用记一条 append-only 事件（`ledger/*.events.jsonl`，含 `eventId`/`policyVersion`，单会话 2MB 轮转，原始保留 365 天，全局上限 200MB，`aggregates.json`/`outcomes-archive.json` 独立保留聚合与人工标注），不阻塞调用；`readRecent`/`readAll` 均读取轮转文件。
 - **L2 收尾工具**：`task_brief`（开工卡：目标/改哪里/完成标准/大纲闸门/Top-K 错题）、`task_check`（收尾对账）、`task_close`（收尾卡：六项自检 + 错误登记 + 反思）、`guard_status`（卡片页数据）。
 - **L3 错题本**：四态 `suspected / confirmed / corrected / archived`，权重 `W = S × R × T`，按 Top-K 挑最危险的错题在开工/收尾时提醒；改正后连续成功 2 次（或 30 天无复发）自动归档，不再占榜。
-- **L4 规则草稿**：复盘结论/独立检查发现 → 草稿（`rules.l4.json`，按 semanticKey 去重）→ 自动分类归宿（有 pattern→规则，经校验后 draft→shadow→warn，`warn→block` 仅配置开启；无 pattern→检查项池，累计 5 会话无负面自动启用；仅 confirmed 证据才写错题本）。默认 `autonomy.enabled=false` 时只记候选干跑；卡片页「手动确认/手动忽略」仅作人工覆盖入口。
+- **L4 规则草稿**：复盘结论/独立检查发现/错题自动汇总 → 草稿（`rules.l4.json`，按 semanticKey 去重）→ 自动分类归宿（有 pattern→规则，经校验后 draft→shadow→warn，`warn→block` 仅配置开启；无 pattern→检查项池，累计 5 会话无负面自动启用；仅 confirmed 证据才写错题本）。默认 `autonomy.enabled=false` 时只记候选干跑；L4 升降全自动评估，不再设人工确认按钮（卡片页只展示自动评估中状态）。
 - **G6 目标级快照**：触发判定与 Snapshot Provider 分层（默认 v8 候选池是默认 Provider）；目标存在但拷贝失败/超 20MB → 事务性 block（目标不存在=skipped，不算失败）。保留总 20 份 / 200MB、普通 ≤10 份、重要类独立额度；恢复入口 `rescue/restore-target.mjs`。
 - **注入预算（Prompt Composer）**：每轮系统提示总上限 = v8 实测基线 658 字 +10% = 723 字（pending 续跑消息不计入）；固定安全句完整保留、不裁；环境速查 ≤60 字；错题 Top3 每条 ≤60 字；速查至少保留 1 条。
 - **任务画像**：`task_classify` 为纯代码关键词的多标签分类（0 token，不调模型），主标签切换需滞回（连续 2 次一致/阶段证据），不自动降级为 chat；`task_brief`/`task_close` 按画像给速查与收尾清单。

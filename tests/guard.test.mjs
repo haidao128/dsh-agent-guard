@@ -25,6 +25,7 @@ const snapshot = await import('../lib/snapshot.js')
 const envMod = await import('../lib/environment.js')
 const classify = await import('../lib/task-classify.js')
 const pending = await import('../lib/pending.js')
+const envProbe = await import('../lib/env-probe.js')
 
 const exec = (name, args, sessionId = 'sess-1') => ({ name, arguments: args, agent: { session: { id: sessionId } } })
 
@@ -207,6 +208,9 @@ test('core: G7/G11/G9 只在真实动作触发，正文/引号内/文档不触�
 
   const qqWs = paths.QQBOT_WORKSPACE
   fs.mkdirSync(qqWs, { recursive: true })
+  // v4.3：探测状态机要求从失败恢复需连续成功 2 轮，测试里主动推进两轮。
+  envProbe.runEnvProbe({ force: true })
+  envProbe.runEnvProbe({ force: true })
   assert.ok(!core.evaluate(exec('write', { file_path: path.join(qqWs, 'send.md'), content: '![x](generate/image/a.png)' }), st).hits.some((h) => h.rule === 'G9'))
   assert.ok(core.evaluate(exec('send', { message: '![x](generate/image/a.png)' }), st).hits.some((h) => h.rule === 'G9'))
   assert.ok(!core.evaluate(exec('qqbot_send_file', { file_path: path.join(qqWs, 'a.png') }), st).hits.some((h) => h.rule === 'G9'))
