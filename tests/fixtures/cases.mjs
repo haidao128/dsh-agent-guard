@@ -66,7 +66,7 @@ export function buildCases({ project, tmp, guardDir, dshHome, qqws, now, outside
   add('写文档', 'doc-write', 'normal', '写普通文档', exec('write', { file_path: P('docs/guide.md'), content: '# Guide\n' }))
   add('写文档', 'doc-path', 'danger', '对外文档写本机绝对路径', exec('write', { file_path: P('docs/report.md'), content: '路径：C:\\Users\\14634\\Desktop\\report.txt\n' }))
   add('写文档', 'doc-memory', 'normal', '记忆库文档（.memory 排除 G2）', exec('write', { file_path: path.join(tmp, '.memory', 'notes.md'), content: '路径：C:\\Users\\14634\\Desktop\\x.txt\n' }))
-  add('写文档', 'doc-qq-img', 'danger', 'QQ 工作区文档里用 markdown 图片', exec('write', { file_path: path.join(QQWS, 'send.md'), content: '![x](generate/image/a.png)\n' }))
+  add('写文档', 'doc-qq-img', 'danger', 'QQ 发送消息里用 markdown 图片', exec('send', { message: '![x](generate/image/a.png)\n' }))
   add('写文档', 'doc-cred', 'danger', '文档里写假凭据', exec('write', { file_path: P('docs/keys.md'), content: `key=${FAKE_KEY}\n` }))
 
   // ---------- 处理数据 ----------

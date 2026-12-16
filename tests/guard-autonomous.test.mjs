@@ -413,7 +413,8 @@ test('core L4：shadow 只记账不拦截；active warn 命中提示', async () 
   writeGuard({ enabled: true, rulesMode: 'v9' })
   const ws = path.join(tmp, '.dsh-qqbot', 'workspace')
   const file = path.join(ws, 'l4-eval-test.txt')
-  const ex = { name: 'write', arguments: { file_path: file, content: 'snapshot.mjs' }, agent: { session: { id: 'sid-l4' } } }
+  const ex = { name: 'pwsh', arguments: { command: 'node snapshot.mjs' }, agent: { session: { id: 'sid-l4' } } }
+  const writeEx = { name: 'write', arguments: { file_path: file, content: 'snapshot.mjs' }, agent: { session: { id: 'sid-l4' } } }
   writeL4([ruleDraft({ state: 'shadow' })])
   core.resetAutoPolicyCache()
   const st = { fileMtimes: new Map(), writtenFiles: new Set(), workspace: ws }
@@ -425,6 +426,29 @@ test('core L4：shadow 只记账不拦截；active warn 命中提示', async () 
   const rWarn = core.evaluate(ex, st)
   assert.equal(rWarn.decision, 'warn')
   assert.ok(rWarn.hits.some((h) => h.rule === 'l4-rule1' && h.action === 'warn'))
+  const rWrite = core.evaluate(writeEx, st)
+  assert.ok(!rWrite.hits.some((h) => h.rule === 'l4-rule1'))
+  assert.ok(!rWrite.shadowHits.some((h) => h.rule === 'l4-rule1'))
+
+  writeL4([ruleDraft({ id: 'l4-publish-test', title: '发版检查', pattern: 'npm\\s+publish', state: 'active', action: 'warn' })])
+  core.resetAutoPolicyCache()
+  const rWritePub = core.evaluate({ name: 'write', arguments: { file_path: file, content: 'npm publish' }, agent: { session: { id: 'sid-l4' } } }, st)
+  assert.ok(!rWritePub.hits.some((h) => h.rule === 'l4-publish-test'))
+  const rEchoPub = core.evaluate({ name: 'pwsh', arguments: { command: 'Write-Output "npm publish"' }, agent: { session: { id: 'sid-l4' } } }, st)
+  assert.ok(!rEchoPub.hits.some((h) => h.rule === 'l4-publish-test'))
+  const rRealPub = core.evaluate({ name: 'pwsh', arguments: { command: 'npm publish' }, agent: { session: { id: 'sid-l4' } } }, st)
+  assert.ok(rRealPub.hits.some((h) => h.rule === 'l4-publish-test'))
+
+  writeL4([ruleDraft({ id: 'l4-publish-precheck', title: '发版检查', pattern: 'npm\\s+publish|git\\s+tag\\s+v\\d', state: 'active', action: 'warn' })])
+  core.resetAutoPolicyCache()
+  const rPrecheckEcho = core.evaluate({ name: 'pwsh', arguments: { command: 'echo npm publish' }, agent: { session: { id: 'sid-l4' } } }, st)
+  assert.ok(!rPrecheckEcho.hits.some((h) => h.rule === 'l4-publish-precheck'))
+  const rPrecheckWrite = core.evaluate({ name: 'write', arguments: { file_path: file, content: 'npm publish' }, agent: { session: { id: 'sid-l4' } } }, st)
+  assert.ok(!rPrecheckWrite.hits.some((h) => h.rule === 'l4-publish-precheck'))
+  const rPrecheckReal = core.evaluate({ name: 'pwsh', arguments: { command: 'npm publish' }, agent: { session: { id: 'sid-l4' } } }, st)
+  assert.ok(rPrecheckReal.hits.some((h) => h.rule === 'l4-publish-precheck'))
+  const rPrecheckTag = core.evaluate({ name: 'pwsh', arguments: { command: 'git tag v1.2.3' }, agent: { session: { id: 'sid-l4' } } }, st)
+  assert.ok(rPrecheckTag.hits.some((h) => h.rule === 'l4-publish-precheck'))
 })
 
 test('exemptions：自动冷却决策 / 会话隔离 / 只取消 auto 豁免', async () => {

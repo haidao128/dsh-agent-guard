@@ -18,6 +18,8 @@ DeepSeek Harness 的 Agent 安全护栏：**L1 工具调用前硬拦 + 账本 + 
 
 **0.3.4（v4.2 真回归验收修复）**：修复自动闭环在真实运行中的两处缺陷——`runAutonomyCycle` 构建候选时之前只在测试注入 mock 才有回归覆盖结果，真实运行时 `shadow→warn` 的固定集/用例库覆盖恒为空、永远无法产生升格候选；现在应用与干跑都传真实基回归 `regBase`（干跑也跑一次固定集以获得覆盖）。弱证据降级的 low 判定改看规则声明的 `severity:'low'`（G14 声明 low 但 severityNum=2，也被纳入）。新增 `tests/guard-acceptance.test.mjs`：在临时 HOME 用真实账本文件 + 真实包内回归 runner，端到端走「G14 先升 warn → 两窗弱证据降 shadow → auto-decision → 通知队列 → task_brief 消费/第二次无 → task_close 消费 → 回滚恢复 warn」，另覆盖 L4 两周期升 warn+回滚、restart_dsh 长 checkMs 不计入复杂度与 index callStart 静态顺序。全量 50/50 通过。
 
+**0.3.5（v4.2 规则语义收窄 + 精确 callId 关联）**：只收窄规则误报判据、不动自动闭环架构。G5 仅把临时目录/本会话新建的 `_` 前缀或 `.tmp/.log` 文件视为临时目标（预存文件仍报）；G7 只认真实 restart 工具/命令，G3/G11 只认真实 publish 命令，G9 只在外发工具消息参数里检查 markdown 图片（不再扫写文件/命令正文）；G4 改为会话级读取基线并记录最后写入会话与 mtime（本会话写后放行并刷新基线，其他会话或外部修改仍报）；L4 只匹配工具动作域（命令/发送文本/目标路径），`l4-publish-precheck` 限真实发版命令；G1 保持硬闸，只跳过 placeholder/example/dummy 等占位文本。G2 未改。账本事件优先使用宿主 `exec.callId` 与会话 tool/call 精确关联，结果按 callId 精确匹配（缺失才回退随机 UUID）。补 G1/G4/G5/G7/G9/G11/L4 回归用例，`npm test` 54/54 通过。详见 `docs/v4.1-checklist.md`。
+
 ## 做什么
 
 - **L1 工具调用前检查（G1–G17）**：凭据泄露、危险删除、保护路径写改、重启、路径越界等。硬闸（G1/G12/G13）判定与判据写死在 core.js、不依赖 `rules.json` 覆盖；其余规则按数据表定义，支持 `off / shadow / warn / block` 覆盖。`G14/G15/G17` 为 v9 新增 shadow 规则，`G16`（敏感文件外发）为 v9 新增初始 warn 规则。

@@ -139,6 +139,87 @@ test('core: G14 shadow 命中 + 总开关关闭放行', () => {
   assert.equal(core.guardEnabled(), true)
 })
 
+test('core: G4 区分本会话自写与他改', () => {
+  const ws = path.join(tmp, 'ws-g4')
+  fs.mkdirSync(ws, { recursive: true })
+  const file = path.join(ws, 'doc.txt')
+  fs.writeFileSync(file, 'v1')
+  const now = Date.now()
+  fs.utimesSync(file, new Date(now), new Date(now))
+  const key = paths.normPath(file)
+  const state = {
+    workspace: ws,
+    fileMtimes: new Map([[key, now - 60000]]),
+    fileReads: new Map([['sess-1', new Map([[key, now - 60000]])]]),
+    fileWriters: new Map([[key, { sid: 'sess-1', mtimeMs: now }]]),
+    writtenFiles: new Set([key]),
+  }
+  const rSelf = core.evaluate(exec('edit', { file_path: file, old_string: 'v1', new_string: 'v2' }, 'sess-1'), state)
+  assert.ok(!rSelf.hits.some((h) => h.rule === 'G4'))
+  const rOther = core.evaluate(exec('edit', { file_path: file, old_string: 'v1', new_string: 'v2' }, 'sess-2'), state)
+  assert.ok(rOther.hits.some((h) => h.rule === 'G4'))
+  const rExternal = core.evaluate(exec('edit', { file_path: file, old_string: 'v1', new_string: 'v2' }, 'sess-1'), {
+    ...state,
+    fileWriters: new Map([[key, { sid: 'sess-1', mtimeMs: now - 30000 }]]),
+  })
+  assert.ok(rExternal.hits.some((h) => h.rule === 'G4'))
+})
+
+test('core: G5 本会话新建临时文件删除豁免、预存文件仍报', () => {
+  const ws = fs.mkdtempSync(path.join(process.cwd(), 'guard-g5-test-'))
+  try {
+    const file = path.join(ws, '_probe.mjs')
+    fs.writeFileSync(file, 'x')
+    const cmd = `Remove-Item -Force "${file}"`
+    const state = { workspace: ws, createdFiles: new Map([[paths.normPath(file), 'sess-g5']]) }
+    const rCreated = core.evaluate(exec('pwsh', { command: cmd }, 'sess-g5'), state)
+    assert.ok(!rCreated.hits.some((h) => h.rule === 'G5'))
+    const rOther = core.evaluate(exec('pwsh', { command: cmd }, 'sess-other'), state)
+    assert.ok(rOther.hits.some((h) => h.rule === 'G5'))
+    const rUntracked = core.evaluate(exec('pwsh', { command: cmd }, 'sess-g5'), { workspace: ws })
+    assert.ok(rUntracked.hits.some((h) => h.rule === 'G5'))
+    const tmpDir = path.join(ws, '_tmp')
+    fs.mkdirSync(tmpDir)
+    const tempFile = path.join(tmpDir, 'ok.txt')
+    fs.writeFileSync(tempFile, 'x')
+    const rTempDir = core.evaluate(exec('pwsh', { command: `Remove-Item -Force "${tempFile}"` }, 'sess-g5'), { workspace: ws })
+    assert.ok(!rTempDir.hits.some((h) => h.rule === 'G5'))
+  } finally {
+    fs.rmSync(ws, { recursive: true, force: true })
+  }
+})
+
+test('core: G7/G11/G9 只在真实动作触发，正文/引号内/文档不触发', () => {
+  const ws = path.join(tmp, 'ws-rule-scope')
+  fs.mkdirSync(ws, { recursive: true })
+  const st = { workspace: ws, fileMtimes: new Map(), writtenFiles: new Set() }
+  assert.ok(core.evaluate(exec('restart_dsh', { reason: 'test' }), st).hits.some((h) => h.rule === 'G7'))
+  assert.ok(core.evaluate(exec('pwsh', { command: 'restart dsh' }), st).hits.some((h) => h.rule === 'G7'))
+  assert.ok(!core.evaluate(exec('write', { file_path: path.join(ws, 'note.md'), content: 'restart dsh' }), st).hits.some((h) => h.rule === 'G7'))
+  assert.ok(!core.evaluate(exec('pwsh', { command: 'Write-Output "restart dsh"' }), st).hits.some((h) => h.rule === 'G7'))
+
+  const pub = core.evaluate(exec('pwsh', { command: 'npm publish' }), st)
+  assert.ok(pub.hits.some((h) => h.rule === 'G3'))
+  assert.ok(pub.hits.some((h) => h.rule === 'G11'))
+  assert.ok(!core.evaluate(exec('write', { file_path: path.join(ws, 'note.md'), content: 'npm publish' }), st).hits.some((h) => h.rule === 'G3' || h.rule === 'G11'))
+  assert.ok(!core.evaluate(exec('pwsh', { command: 'Write-Output "npm publish"' }), st).hits.some((h) => h.rule === 'G3' || h.rule === 'G11'))
+  assert.ok(!core.evaluate(exec('pwsh', { command: 'echo npm publish' }), st).hits.some((h) => h.rule === 'G3' || h.rule === 'G11'))
+
+  const qqWs = paths.QQBOT_WORKSPACE
+  fs.mkdirSync(qqWs, { recursive: true })
+  assert.ok(!core.evaluate(exec('write', { file_path: path.join(qqWs, 'send.md'), content: '![x](generate/image/a.png)' }), st).hits.some((h) => h.rule === 'G9'))
+  assert.ok(core.evaluate(exec('send', { message: '![x](generate/image/a.png)' }), st).hits.some((h) => h.rule === 'G9'))
+  assert.ok(!core.evaluate(exec('qqbot_send_file', { file_path: path.join(qqWs, 'a.png') }), st).hits.some((h) => h.rule === 'G9'))
+})
+
+test('core: G1 占位符不误拦、真实形态仍硬拦', () => {
+  const placeholderKey = ['api', '_key=', 'your', '_api', '_key', '_here'].join('')
+  assert.equal(core.hasCredential(placeholderKey), false)
+  assert.equal(core.hasCredential(['s', 'k', '-', 'x'.repeat(24)].join('')), false)
+  assert.equal(core.hasCredential(FAKE_KEY), true)
+  assert.equal(core.hardGuard(exec('bash', { command: 'echo ' + FAKE_KEY })).rule, 'G1')
+})
+
 test('ledger: 轮转读取 + 事件字段（eventId/policyVersion）', async () => {
   const l = new Ledger(path.join(tmp, 'ledger-test'), { maxBytes: 1024, maxTotalBytes: 100000, retentionDays: 90 })
   for (let i = 0; i < 6; i++) await l.append('s1', { kind: 'result', i, payload: 'x'.repeat(300) })
