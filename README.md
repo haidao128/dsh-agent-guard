@@ -14,6 +14,8 @@ DeepSeek Harness 的 Agent 安全护栏：**L1 工具调用前硬拦 + 账本 + 
 
 **0.3.2（v4.1 缺口补齐）**：新增 90 天账本历史回放（`lib/replay.js`；元数据类规则按全部轮转账本 + `featureSummary` 回放，模式类/L4 规则只认人工用例库）；新增默认关闭的 `autoBlockDemote`（非硬闸 block→warn）；归因覆盖率改按唯一 `callId` 统计；指标新增按任务画像、提醒型/防错型/ shadow 分列及上一窗口同期对比；L4 评估周期门（`lastL4EvalAt`）、每个 24h 评估周期规则/检查项合计至多 1 条变更、保守模式挡检查项自动启用；L4 自动变更写入 `autonomy.json` history，面板可一键恢复（`/api/dsh-agent-guard/l4/rollback`）；`task_brief`/`task_close` 的变更摘要改走通知队列（`consumeChangeSummary`：单条 ≤60 字、安全优先、24h 去重）；账本事件携带 `taskProfile`/`featureSummary` 供画像归因与回放使用。
 
+**0.3.3（v4.2 口径对齐）**：按大纲 v4.2 统一口径修正代码——固定回归集只作硬门禁（normal 误触发不再作为降级证据）；只有控制面显式来源的 `confirmed_tp/confirmed_fp/missed` 才计入归因，自动来源（独立检查等）一律降为疑似标签；多规则命中按唯一主归因计 outcome（显式 ruleId 优先，否则 block>warn>shadow → severity → ruleId），其余规则只记命中；覆盖率分母按命中该规则的全部唯一 callId 统计，missed-only 不计分母；模式类规则（含 L4）不可历史回放，L4 shadow→warn 需防自证校验、同语义跨 ≥3 会话与 ≥20 条人工用例库（≥5 正例/≥10 负例/≥5 边界）；L4 检查项自动启用也必须过固定回归门；`lib/quota.js` 全局共享自动变更配额（每 24h 评估周期 ≤1、每日 ≤5，autonomy 与 L4 共用，安全回滚不占）；降级后 72h 冷却期内不得自动升格，L4 变更后出现 missed/固定回归失败自动回滚并写 `auto-decision reason=safety-rollback`；`autoOff` 需连续两个完整 7 天窗口 `confirmed_fp≥3、confirmed_tp=0、missed=0`；关闭总开关只记 `guard-toggle`，L4 确认/拒绝/改归宿/回滚与人工改档/豁免记 `manual-override`；效果指标区分防错型/提醒型并附上一窗口同期，工具失败率仅作背景。
+
 ## 做什么
 
 - **L1 工具调用前检查（G1–G17）**：凭据泄露、危险删除、保护路径写改、重启、路径越界等。硬闸（G1/G12/G13）判定与判据写死在 core.js、不依赖 `rules.json` 覆盖；其余规则按数据表定义，支持 `off / shadow / warn / block` 覆盖。`G14/G15/G17` 为 v9 新增 shadow 规则，`G16`（敏感文件外发）为 v9 新增初始 warn 规则。
@@ -71,6 +73,7 @@ npm add dsh-agent-guard
 | `report.md` | 最新护栏报告 |
 | `checks/` | 独立检查 agent 的只读检查产物（唯一允许写入护栏目录的例外） |
 | `autonomy.json` | 自动闭环状态：`policy`（自动层动作与冷却）、`history`（变更/回滚记录，含 L4 自动变更的 `before` 快照）、`streak`、`quota`、`lastCycle`、`lastRegression`、`lastL4EvalAt`（v4.1） |
+| `auto-quota.json` | 全局共享自动变更配额（每 24h 评估周期 ≤1、每日 ≤5；autonomy 与 L4 共用；安全回滚不占） |
 | `notices.json` | 自动变更通知队列与限流（`queue`/`suppressed`/`shown`，v4.1） |
 
 ### 错题本生命周期（v3.1）
@@ -83,7 +86,7 @@ npm add dsh-agent-guard
 
 ## 验收
 
-发布包只随包附带回归夹具 `tests/fixtures/`（自动闭环的 regress gate 运行时需要），不包含单测脚本；开发仓里的回归入口是 `npm test`（`tests/guard.test.mjs` + `tests/guard-autonomous.test.mjs`，覆盖规则校验/硬闸/预算/画像/豁免/账本轮转/快照 Provider/环境速查 + 自动闭环指标/降级/升格/回滚/通知/复杂度/历史回放/L4 周期门与恢复）。行为基线与变更清单见仓库根的 `baseline-v9.json`（包括人工误报用例库待回填项）。
+发布包只随包附带回归夹具 `tests/fixtures/`（自动闭环的 regress gate 运行时需要），不包含单测脚本；开发仓里的回归入口是 `npm test`（`tests/guard.test.mjs` + `tests/guard-autonomous.test.mjs`，覆盖规则校验/硬闸/预算/画像/豁免/账本轮转/快照 Provider/环境速查 + 自动闭环指标/降级/升格/回滚/通知/复杂度/历史回放/L4 周期门与恢复 + v4.2 来源门控/唯一主归因/共享配额/L4 安全回滚/autoOff 双窗）。行为基线与变更清单见仓库根的 `baseline-v9.json`（包括人工误报用例库待回填项）。
 
 安装后冒烟验证：
 

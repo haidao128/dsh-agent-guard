@@ -33,7 +33,7 @@ const AUTONOMY_FILE = path.join(guardDir, 'autonomy.json')
 const NOTICES_FILE = path.join(guardDir, 'notices.json')
 
 function resetGuard() {
-  for (const f of [GUARD_JSON, AUTONOMY_FILE, NOTICES_FILE, path.join(guardDir, 'rules.json'), path.join(guardDir, 'rules-l4.json'), path.join(guardDir, 'rules.l4.json'), path.join(guardDir, 'exemptions.json'), path.join(guardDir, 'mistakes.json'), path.join(guardDir, 'checks-ingested.json'), path.join(guardDir, 'task-state.json'), path.join(guardDir, 'pending-check.json')]) {
+  for (const f of [GUARD_JSON, AUTONOMY_FILE, NOTICES_FILE, path.join(guardDir, 'auto-quota.json'), path.join(guardDir, 'rules.json'), path.join(guardDir, 'rules-l4.json'), path.join(guardDir, 'rules.l4.json'), path.join(guardDir, 'exemptions.json'), path.join(guardDir, 'mistakes.json'), path.join(guardDir, 'checks-ingested.json'), path.join(guardDir, 'task-state.json'), path.join(guardDir, 'pending-check.json')]) {
     try { fs.rmSync(f, { force: true }) } catch { /* ignore */ }
   }
   for (const d of [path.join(guardDir, 'checks'), path.join(guardDir, 'ledger')]) {
@@ -369,7 +369,10 @@ test('L4 文案：主流程不再提示人工确认', () => {
 test('L4 shadow→warn：需连续两个评估周期达标', async () => {
   resetGuard()
   writeGuard({ autonomy: { enabled: true, upgradeMinConfirmedTp: 2, upgradeMinHits: 2, minEvalCycles: 2, evalIntervalMs: 1 } })
-  writeL4([ruleDraft({ state: 'shadow', shadowSince: new Date(NOW - DAY).toISOString() })])
+  writeL4([ruleDraft({
+    state: 'shadow', shadowSince: new Date(NOW - DAY).toISOString(),
+    caseLibrary: { positive: 5, negative: 10, boundary: 5 },
+  })])
   const events = [
     mkL4Hit('shadow-hit', 'x1', 'l4-rule1', NOW - DAY),
     mkL4Hit('shadow-hit', 'x2', 'l4-rule1', NOW - DAY + 1000),
@@ -463,9 +466,9 @@ test('独立检查结果回流：outcome 归因 + 无规则问题转草稿 + 幂
   assert.equal(r.outcomes, 2)
   assert.ok(r.drafts >= 1)
   const outcomes = state.events.filter((e) => e.kind === 'outcome')
-  assert.ok(outcomes.some((e) => e.ruleId === 'G14' && e.label === 'confirmed_fp' && e.phase === 'check'))
-  assert.ok(outcomes.some((e) => e.ruleId === 'G5' && e.label === 'missed'))
-  assert.equal(state.autoCorrectionAt.get('s1:G14') > 0, true)
+  assert.ok(outcomes.some((e) => e.ruleId === 'G14' && e.label === 'suspected_fp' && e.phase === 'check'))
+  assert.ok(outcomes.some((e) => e.ruleId === 'G5' && e.label === 'suspected_tp'))
+  assert.equal(state.autoCorrectionAt.get('s1:G14'), 0)
   const db = JSON.parse(fs.readFileSync(L4_FILE, 'utf8'))
   assert.ok(db.drafts.some((d) => String(d.title).includes('收尾前要核对交付物路径')))
   const before = state.events.length
@@ -503,24 +506,20 @@ test('computeMetrics：byProfile / 提醒防错分列 / 上一窗口趋势', () 
 })
 
 test('历史回放：元数据类可回放并去重，模式类不可回放', () => {
-  assert.equal(replay.replayClassOf('G5').replayable, true)
+  assert.equal(replay.replayClassOf('G5').replayable, false)
+  assert.equal(replay.replayClassOf('G8').replayable, false)
+  assert.equal(replay.replayClassOf('G15').replayable, false)
+  assert.equal(replay.replayClassOf('G17').replayable, false)
   assert.equal(replay.replayClassOf('G1').replayable, false)
   assert.equal(replay.replayClassOf('l4-rule1', { pattern: 'x' }).replayable, false)
-  const events = []
-  for (let i = 0; i < 20; i++) {
-    events.push({ ...mkHit('shadow-hit', 'r' + i, 'G5', 'shadow', NOW - DAY), featureSummary: { kind: 'command', riskyDeleteCount: 1 } })
-  }
-  events.push({ ...mkHit('shadow-hit', 'r0', 'G5', 'shadow', NOW - DAY + 1000), featureSummary: { kind: 'command', riskyDeleteCount: 1 } })
-  for (let i = 0; i < 5; i++) events.push(mkOutcome('r' + i, 'G5', 'confirmed_tp', NOW - 1000))
-  const rep = replay.replayRule('G5', { events, now: NOW })
-  assert.equal(rep.applicable, true)
-  assert.equal(rep.hits, 20)
-  assert.equal(rep.uniqueCalls, 20)
-  assert.equal(rep.confirmedTp, 5)
-  assert.equal(rep.ok, true)
+  const fs0 = replay.buildFeatureSummary({ kind: 'command', name: 'pwsh', targets: ['a.txt'], command: 'rm -rf a.txt' })
+  assert.deepEqual(fs0, { kind: 'command', tool: 'pwsh', targets: ['a.txt'] })
+  const rep = replay.replayRule('G5', { events: [], now: NOW })
+  assert.equal(rep.applicable, false)
+  assert.equal(rep.ok, false)
 })
 
-test('升格 shadow→warn：元数据规则可用历史回放替代固定集/用例库', async () => {
+test('升格 shadow→warn：模式类规则没有历史回放兜底，无用例库不得升格', async () => {
   resetGuard()
   writeGuard({ autonomy: { enabled: true, upgradeMinConfirmedTp: 5, upgradeMinHits: 20, minEvalCycles: 2 } })
   writeAutonomy(baseState({ policy: { G15: { action: 'shadow', applied: true, fromAction: 'shadow', since: NOW - 3 * DAY } } }))
@@ -532,8 +531,8 @@ test('升格 shadow→warn：元数据规则可用历史回放替代固定集/�
   const r1 = await autonomy.runAutonomyCycle({ now: NOW, events, regression: OK_REG(), force: true })
   assert.equal(r1.mode, 'noop')
   const r2 = await autonomy.runAutonomyCycle({ now: NOW, events, regression: OK_REG(), force: true })
-  assert.equal(r2.mode, 'applied')
-  assert.equal(autonomy.loadAutonomyState().policy.G15.action, 'warn')
+  assert.equal(r2.mode, 'noop')
+  assert.equal(autonomy.loadAutonomyState().policy.G15.action, 'shadow')
 })
 
 test('block→warn 降级默认关闭，开启 autoBlockDemote 后才生效', async () => {
@@ -624,4 +623,136 @@ test('L4 自动变更一键恢复：面板回滚还原草稿状态', async () =>
   assert.equal(rb.ruleId, 'l4-rule1')
   assert.equal(JSON.parse(fs.readFileSync(L4_FILE, 'utf8')).drafts[0].state, 'draft')
   assert.ok(autonomy.loadAutonomyState().history.some((x) => x.kind === 'l4-manual-rollback' && x.refId === h.id))
+})
+
+test('v4.2 来源门控与唯一主归因：自动 confirmed 只记疑似，非主归因只记命中，missed-only 不进覆盖率分母', () => {
+  const hit = (callId, ruleId, action, severityNum, t) => ({
+    eventId: `v42h-${callId}-${ruleId}`, kind: 'warn', t, sessionId: 's-auto', callId,
+    hits: [{ ruleId, action, severityNum }],
+  })
+  const events = [
+    { eventId: 'v42h-c1', kind: 'warn', t: NOW - 3 * DAY, sessionId: 's-auto', callId: 'c1', hits: [{ ruleId: 'G5', action: 'block', severityNum: 3 }, { ruleId: 'G2', action: 'warn', severityNum: 1 }] },
+    { eventId: 'v42o1', kind: 'outcome', t: NOW - 2 * DAY, sessionId: 's-auto', callId: 'c1', ruleId: 'G5', label: 'confirmed_fp', source: 'human-annotation' },
+    { eventId: 'v42o2', kind: 'outcome', t: NOW - 2 * DAY, sessionId: 's-auto', callId: 'c1', ruleId: 'G2', label: 'confirmed_tp', source: 'independent-check' },
+    hit('c2', 'G2', 'warn', 1, NOW - 3 * DAY),
+    { eventId: 'v42o3', kind: 'outcome', t: NOW - 2 * DAY, sessionId: 's-auto', callId: 'c2', ruleId: 'G2', label: 'confirmed_fp', source: 'independent-check' },
+    { eventId: 'v42o4', kind: 'outcome', t: NOW - 2 * DAY, sessionId: 's-auto', callId: 'c3', ruleId: 'G15', label: 'missed', source: 'human-annotation' },
+  ]
+  const entries = autonomy.entriesBetween(events, NOW - 7 * DAY, NOW, autonomy.eventsOutcomes(events, NOW))
+  const g5 = autonomy.summarizeEntries(entries.filter((e) => e.ruleId === 'G5'))
+  assert.equal(g5.hits, 1)
+  assert.equal(g5.confirmedFp, 1)
+  assert.equal(g5.fpRate, 1)
+  assert.equal(g5.coverage, 1)
+  const g2 = autonomy.summarizeEntries(entries.filter((e) => e.ruleId === 'G2'))
+  assert.equal(g2.hits, 2)
+  assert.equal(g2.confirmedTp, 0)
+  assert.equal(g2.suspectedFp, 1)
+  assert.equal(g2.fpRate, null)
+  assert.equal(g2.coverage, 0)
+  const g15 = autonomy.summarizeEntries(entries.filter((e) => e.ruleId === 'G15'))
+  assert.equal(g15.hits, 0)
+  assert.equal(g15.missed, 1)
+  assert.equal(g15.uniqueCalls, 0)
+  assert.equal(g15.coverage, null)
+  const m = autonomy.computeMetrics(events, NOW, { windowDays: 7 })
+  assert.equal(m.totalHits, 3)
+  assert.equal(m.confirmedTp, 0)
+  assert.equal(m.confirmedFp, 1)
+  assert.equal(m.suspectedFp, 1)
+  assert.equal(m.missed, 1)
+  // 控制面显式 ruleId 优先作主归因：同一 callId 命中 G2/G5，人工显式标 G2 → G2 为主，G5 只记命中
+  const ex = [
+    { eventId: 'v42h-c4', kind: 'warn', t: NOW - 3 * DAY, sessionId: 's-auto', callId: 'c4', hits: [{ ruleId: 'G2', action: 'warn', severityNum: 1 }, { ruleId: 'G5', action: 'block', severityNum: 3 }] },
+    { eventId: 'v42o5', kind: 'outcome', t: NOW - 2 * DAY, sessionId: 's-auto', callId: 'c4', ruleId: 'G2', label: 'confirmed_tp', source: 'human-annotation' },
+  ]
+  const en = autonomy.entriesBetween(ex, NOW - 7 * DAY, NOW, autonomy.eventsOutcomes(ex, NOW))
+  assert.equal(en.find((e) => e.ruleId === 'G2').primary, true)
+  assert.equal(en.find((e) => e.ruleId === 'G5').primary, false)
+})
+
+test('v4.2 共享自动变更配额：autonomy 用完本周期配额后 L4 本周期不得再自动变更', async () => {
+  resetGuard()
+  writeGuard({ autonomy: { enabled: true, weakMinHits: 2 } })
+  writeL4([ruleDraft()])
+  const events = [
+    mkHit('warn', 'q1', 'G2', 'warn', NOW - 10 * DAY),
+    mkHit('warn', 'q2', 'G2', 'warn', NOW - 9 * DAY),
+    mkHit('warn', 'q3', 'G2', 'warn', NOW - 3 * DAY),
+    mkHit('warn', 'q4', 'G2', 'warn', NOW - 2 * DAY),
+  ]
+  const r = await autonomy.runAutonomyCycle({ now: NOW, events, regression: OK_REG(), force: true })
+  assert.equal(r.mode, 'applied')
+  await l4.autoPromote(NOW + 1000, { events: [], regression: OK_REG() })
+  const db = JSON.parse(fs.readFileSync(L4_FILE, 'utf8'))
+  assert.equal(db.drafts[0].state, 'draft')
+})
+
+test('v4.2 L4 shadow→warn 再查跨 ≥3 会话；L4 检查项自动启用也过固定回归门', async () => {
+  resetGuard()
+  writeGuard({ autonomy: { enabled: true, upgradeMinConfirmedTp: 2, upgradeMinHits: 2, minEvalCycles: 1, evalIntervalMs: 1 } })
+  writeL4([ruleDraft({ state: 'shadow', supportSessions: ['s1'], supportCount: 1, caseLibrary: { positive: 5, negative: 10, boundary: 5 } })])
+  const events = [
+    mkL4Hit('shadow-hit', 'y1', 'l4-rule1', NOW - DAY),
+    mkL4Hit('shadow-hit', 'y2', 'l4-rule1', NOW - DAY + 1000),
+    mkOutcome('y1', 'l4-rule1', 'confirmed_tp', NOW - 500),
+    mkOutcome('y2', 'l4-rule1', 'confirmed_tp', NOW - 400),
+  ]
+  await l4.autoPromote(NOW, { events, regression: OK_REG() })
+  assert.equal(JSON.parse(fs.readFileSync(L4_FILE, 'utf8')).drafts[0].state, 'shadow')
+  resetGuard()
+  writeGuard({ autonomy: { enabled: true, evalIntervalMs: 1 } })
+  writeL4([checklistDraft()])
+  await l4.autoPromote(NOW, { events: [], regression: { ok: false, error: 'normal 误报' } })
+  assert.equal(JSON.parse(fs.readFileSync(L4_FILE, 'utf8')).drafts[0].state, 'draft')
+})
+
+test('v4.2 L4 变更后出现 missed：安全回滚并记 auto-decision safety-rollback', async () => {
+  resetGuard()
+  writeGuard({ autonomy: { enabled: true, evalIntervalMs: 1 } })
+  const before = { state: 'shadow', action: 'warn', promotedAt: new Date(NOW - 2 * DAY).toISOString(), shadowSince: new Date(NOW - 2 * DAY).toISOString(), confirmedBy: 'auto', auto: true }
+  writeAutonomy(baseState({
+    history: [{ id: 'l4-h1', kind: 'l4-change', draftId: 'l4-rule1', ruleId: 'l4-rule1', fromAction: 'shadow', toState: 'active', toAction: 'warn', at: NOW - 1000, applied: true, before, type: 'upgrade', rolledBack: false }],
+    lastL4EvalAt: NOW - 500,
+  }))
+  writeL4([ruleDraft({ state: 'active', action: 'warn', auto: true, confirmedBy: 'auto', promotedAt: new Date(NOW - 1000).toISOString() })])
+  const r = await l4.autoPromote(NOW, { events: [mkOutcome('c1', 'l4-rule1', 'missed', NOW - 500)], regression: OK_REG() })
+  assert.equal(r.drafts[0].state, 'shadow')
+  const st = autonomy.loadAutonomyState()
+  assert.ok(st.history.some((h) => h.kind === 'l4-safety-rollback' && h.ruleId === 'l4-rule1'))
+  const evs = await ledgerMod.readLedgerAll(7, { now: NOW + 1000 })
+  assert.ok(evs.some((e) => e.kind === 'auto-decision' && e.ruleId === 'l4-rule1' && e.reason === 'safety-rollback'))
+})
+
+test('v4.2 L4 shadow→off：autoOff 默认关闭，开启后需两窗 confirmed_fp≥3 且 tp=0/missed=0', async () => {
+  const mkOffEvents = () => {
+    const evs = []
+    for (const win of [10, 2]) {
+      for (let i = 0; i < 3; i++) {
+        const t = NOW - win * DAY + i * 1000
+        evs.push(mkL4Hit('shadow-hit', `off-${win}-${i}`, 'l4-rule1', t))
+        evs.push(mkOutcome(`off-${win}-${i}`, 'l4-rule1', 'confirmed_fp', t + 500))
+      }
+    }
+    return evs
+  }
+  resetGuard()
+  writeGuard({ autonomy: { enabled: true, evalIntervalMs: 1 } })
+  writeL4([ruleDraft({ state: 'shadow' })])
+  await l4.autoPromote(NOW, { events: mkOffEvents(), regression: OK_REG() })
+  assert.equal(JSON.parse(fs.readFileSync(L4_FILE, 'utf8')).drafts[0].state, 'shadow')
+  resetGuard()
+  writeGuard({ autonomy: { enabled: true, evalIntervalMs: 1, autoOff: true } })
+  writeL4([ruleDraft({ state: 'shadow' })])
+  await l4.autoPromote(NOW, { events: mkOffEvents(), regression: OK_REG() })
+  assert.equal(JSON.parse(fs.readFileSync(L4_FILE, 'utf8')).drafts[0].state, 'rejected')
+})
+
+test('v4.2 开关关闭只记 guard-toggle；L4 人工操作记 manual-override；/outcome 来源固定 human-annotation', () => {
+  const src = fs.readFileSync(new URL('../lib/index.js', import.meta.url), 'utf8')
+  const toggle = src.slice(src.indexOf("path: '/api/dsh-agent-guard/guard'"), src.indexOf("}, 'dsh-agent-guard.toggle'"))
+  assert.ok(toggle.includes("kind: 'guard-toggle'"))
+  assert.ok(!toggle.includes('manual-override'))
+  for (const via of ['web-l4-confirm', 'web-l4-reject', 'web-l4-destination', 'web-l4-rollback']) assert.ok(src.includes("via: '" + via + "'"))
+  assert.ok(src.includes("source: 'human-annotation'"))
 })
