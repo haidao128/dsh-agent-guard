@@ -22,11 +22,12 @@ const brief = {
   sessionId: 'sess-gate-test',
 }
 
-test('开工硬闸：无 task_brief 拦 write/edit/apply_patch，有卡放行，读工具不拦', () => {
+test('开工硬闸：复杂的无卡 write/edit/apply_patch 被拦，有卡放行，读工具不拦', () => {
   pending.clearTaskState()
   for (const tool of ['write', 'edit', 'apply_patch']) {
-    const reason = pending.taskBriefGate(tool)
+    const reason = pending.taskBriefGate(tool, '', { complex: true })
     assert.ok(reason && reason.includes('task_brief'), `${tool} 无卡应拦`)
+    assert.equal(pending.taskBriefGate(tool, '', { complex: false }), null, `${tool} 轻量无卡应放行`)
   }
   assert.equal(pending.taskBriefGate('read'), null)
   assert.equal(pending.taskBriefGate('task_like_other'), null)
@@ -51,7 +52,7 @@ test('task-state 超过 24h 自动作废；旧卡不再挡 fallback，新改动�
 
   assert.equal(pending.readTaskState(now), null, '过期的 task-state 应作废')
   assert.equal(fs.existsSync(pending.TASK_STATE_FILE), false, '过期文件应被清掉')
-  assert.ok(pending.taskBriefGate('write'), '过期卡不能当免死金牌')
+  assert.ok(pending.taskBriefGate('write', '', { complex: true }), '过期卡不能当免死金牌')
 
   // 清理过一个过期 reset 后，最近 15 分钟有 mutation 的话 fallback 应能写 pending
   const sid = 'sess-gate-fallback'
@@ -118,14 +119,14 @@ test('pre-execute 实际挂钩：无卡 write 被 deny，task_brief 之后放行
   index.apply(ctx)
   const pre = handlers.get('tools/pre-execute')
   assert.ok(pre, '应注册 tools/pre-execute')
-  const target = path.join(tmp, 'gate-target.md')
+  const target = path.join(tmp, '.dsh', 'plugins', 'gate-target.js')
   const exec = { name: 'write', arguments: { file_path: target, content: 'x' }, agent: { session: { id: 'sess-gate-hook' } } }
   const next = async () => ({ kind: 'pass' })
   const denied = await pre(exec, next)
   assert.equal(denied.kind, 'deny')
   assert.match(denied.reason, /task_brief/)
 
-  pending.writeTaskState(brief)
+  pending.writeTaskState({ ...brief, sessionId: 'sess-gate-hook' })
   const allowed = await pre({ ...exec, arguments: { file_path: target, content: 'x' } }, next)
   assert.deepEqual(allowed, { kind: 'pass' })
   for (const d of disposers) { try { d() } catch { /* ignore */ } }
