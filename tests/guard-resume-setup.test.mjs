@@ -139,3 +139,49 @@ test('installAutoContinue：agents.resume 收到 setup/agentOptions，工具就�
   pending.clearPending()
   pending.clearTaskState()
 })
+
+test('installAutoContinue：resume 的 await 期间被别的 tick wake 消费 pending，不报 sessionId 空值', async () => {
+  pending.clearPending()
+  pending.clearTaskState()
+  const now = Date.now()
+  fs.mkdirSync(path.dirname(pending.PENDING_FILE), { recursive: true })
+  fs.writeFileSync(pending.PENDING_FILE, JSON.stringify({
+    goal: '续跑任务', where: 'w', done: 'd', sessionId: 'sess-race', attempts: 1,
+    startedAt: now, expiresAt: now + 120000,
+  }), 'utf8')
+  const logs = []
+  let resumed = false
+  const followups = []
+  const sessionAgent = {
+    id: 'sess-race',
+    followup(msg) { followups.push(msg.content[0].text) },
+  }
+  const toolsList = ['run_code', 'pwsh', 'read', 'write'].map((name) => ({ name }))
+  const service = {
+    tools: { getAll: () => toolsList },
+  }
+  const ctx = {
+    get(name) { return service[name] },
+    agents: {
+      get(id) { return resumed && id === 'sess-race' ? sessionAgent : undefined },
+      async resume(options) {
+        // 让另一个 tick 在 await 期间通过 agents.get() 拿到 agent 并 wake() 消费 pending
+        resumed = true
+        await new Promise((r) => setTimeout(r, 80))
+        return { agent: sessionAgent }
+      },
+    },
+    tools: service.tools,
+    on() { return () => {} },
+  }
+  pending.installAutoContinue(ctx, (m) => logs.push(m), { tickMs: 15, resumeDelayMs: 0 })
+  for (let i = 0; i < 120 && !logs.some((m) => m.includes('resumed sess-race')); i++) {
+    await new Promise((r) => setTimeout(r, 15))
+  }
+  assert.ok(logs.some((m) => m.includes('resumed sess-race')))
+  assert.equal(logs.some((m) => m.includes('resume failed')), false, '不应把已成功 resume 误记成失败')
+  assert.equal(followups.length, 1)
+  assert.equal(fs.existsSync(pending.PENDING_FILE), false)
+  pending.clearPending()
+  pending.clearTaskState()
+})
