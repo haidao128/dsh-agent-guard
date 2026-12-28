@@ -1,6 +1,6 @@
 # dsh-agent-guard
 
-> 当前版本 0.7.2。npm 包名、DSH 插件登记名（`cordis.patch.yml` 的 `id`）与 profile 安装目录名统一为 `dsh-agent-guard`。
+> 当前版本 0.7.3。npm 包名、DSH 插件登记名（`cordis.patch.yml` 的 `id`）与 profile 安装目录名统一为 `dsh-agent-guard`。
 
 DeepSeek Harness 的 Agent 安全护栏：**L1 工具调用前硬拦 + 账本 + L2 收尾自检 + L3 错题提醒 + L4 规则草稿 + 桌面卡片页**。
 
@@ -11,6 +11,7 @@ DeepSeek Harness 的 Agent 安全护栏：**L1 工具调用前硬拦 + 账本 + 
 - **自动闭环**：AOI 自动证据推断（`lib/outcome-inference.js`）→ 账本按日聚合 + outcome 独立归档（`lib/aggregate.js`）→ 节流分层（`lib/throttle.js`：high 不节流、medium 冷却一次、low 收尾聚合）→ 自动降噪/升格/L4 全自动流转（受配额、冷却、保守模式、固定回归集 gate 约束）→ 变更通知队列。人工标注「有用/误报/恢复」只是可选纠偏，不是流程必需。
 - **账本**：每次工具调用记一条 append-only 事件（`ledger/*.events.jsonl`，含 `eventId`/`policyVersion`，单会话 2MB 轮转，原始保留 365 天，全局上限 200MB）；聚合数据、outcome 归档在原始账本清理后仍保留。
 - **L2 收尾工具**：`task_brief`（开工卡：目标/改哪里/完成标准/大纲闸门/Top-K 错题）、`task_check`（收尾对账）、`task_close`（收尾卡：六项自检 + 画像清单合并 + 错误登记 + 反思）、`guard_status`（卡片页数据）。
+- **开工硬闸**：`write` / `edit` / `apply_patch` 前必须有有效的 `task_brief` 开工卡；没调或卡片过期会直接拦截。`task-state.json` 超过 24 小时（跨天）自动作废，不再挡住重启兜底续跑。
 - **L3 错题本**：四态 `suspected / confirmed / corrected / archived`，权重 `W = S × R × T`；改正后连续成功 2 次（或 30 天无复发）自动归档。错题会自动进入 L4 候选（跨 ≥3 会话或同错 ≥5 次）。
 - **L4 规则草稿**：复盘结论/独立检查发现/错题自动汇总 → 草稿（`rules.l4.json`，按 semanticKey 去重）→ 规则容量闸门（通用 20 / 环境 10，超限按效用换位降 shadow）→ 两周期零曝光淘汰 → 固定回归集 + shadow→warn 全自动评估。`autonomy.enabled=false` 时只记候选干跑；不设人工确认按钮。
 - **G6 目标级快照**：触发判定与 Snapshot Provider 分层（默认候选池 Provider）；目标存在但拷贝失败/超 20MB → 事务性 block（目标不存在=skipped，不算失败）。同任务 + 同目标集 + 同版本 + 10 分钟窗口内且无新变更时复用成功快照（快照批次）。保留总 20 份 / 200MB、普通 ≤10 份、重要类独立额度；恢复入口 `lib/restore-target.mjs`。
@@ -102,6 +103,7 @@ node <插件目录>\scripts\uninstall-cleanup.mjs --yes --profile publish --clea
 ## 已知限制
 
 - 只拦 DSH 工具调用；`pwsh` 子进程内部的危险动作靠命令模式识别，可绕（见方案第八节「绕行提醒」）。
+- 开工硬闸按工具名拦 `write` / `edit` / `apply_patch`；`pwsh` 的命令式写文件（重定向、`Set-Content` 等）不在硬闸内，仍按已有命令规则检查。
 - 桌面会话的审批只在桌面 UI 显示；QQ 会话双端可见（由 `dsh-housekeeper` 负责）。
 - 「QQ 先批 → 桌面卡自动关闭」由 `dsh-housekeeper` 的 `approval-sync` 实现；DSH 升级需由管家复核该 hook。
 - 环境探测失败的提示、连续成功自动启用、退避重试见 `lib/env-probe.js`；环境探测结果不跨机器迁移。
