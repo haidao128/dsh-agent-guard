@@ -1,6 +1,6 @@
 # dsh-agent-guard
 
-> 当前版本 0.7.1。npm 包名、DSH 插件登记名（`cordis.patch.yml` 的 `id`）与 profile 安装目录名统一为 `dsh-agent-guard`。
+> 当前版本 0.7.2。npm 包名、DSH 插件登记名（`cordis.patch.yml` 的 `id`）与 profile 安装目录名统一为 `dsh-agent-guard`。
 
 DeepSeek Harness 的 Agent 安全护栏：**L1 工具调用前硬拦 + 账本 + L2 收尾自检 + L3 错题提醒 + L4 规则草稿 + 桌面卡片页**。
 
@@ -24,7 +24,7 @@ DeepSeek Harness 的 Agent 安全护栏：**L1 工具调用前硬拦 + 账本 + 
 
 ## 要求
 
-- **DSH 0.3.0-rc.2**（本机已验证；使用 `tools`、`systemPrompt`、`webServer` 服务）；Node **≥ 20**（`package.json` 的 `engines` 声明）。升级 DSH 后请按「升级后检查」复验。
+- **DSH 0.4.0-rc.1**（本机 2026-12-28 升级后已验证；使用 `tools`、`systemPrompt`、`webServer`、`agents` 服务）；Node **≥ 20**（`package.json` 的 `engines` 声明）。升级 DSH 后请按「升级后检查」复验。
 - QQ 相关功能（重启通知等）是**可选**的：需要 `dsh-qqbot` 插件和 QQ 凭据；openId 从环境变量 `DSH_AGENT_GUARD_QQ_OPENID`、`~/.dsh-agent-guard/guard.json` 的 `qqOpenId`，或卡片页（🛡️ → 「QQ 通知 openid」输入框 / 「从最近私聊识别」）配置，未配置时静默跳过。审批双端同步由 `dsh-housekeeper` 提供。
 - **QQ 功能只支持官方 QQ 机器人**：openid 必须是官方 QQ bot 平台下发的私聊 openid；不支持个人 QQ 号、NTQQ 协议端（NapCat 等）或第三方协议下发的 openid。
 - 数据都在 `~/.dsh-agent-guard/`（`os.homedir()` 推导），换机器拷贝这个目录即可带走账本/错题本/规则。默认按 Windows 11 + PowerShell 日常环境适配；Linux/macOS 支持 `normPath` 大小写保留、`${VAR}`/`$VAR`/`~` 展开与基础 POSIX 命令路径解析，但未做完整平台验收矩阵。QQ 工作区默认 `~/.dsh-qqbot/workspace`，可用 `DSH_AGENT_GUARD_QQ_WORKSPACE` 覆盖。开工快照脚本按 `$DSH_HOME/rescue/snapshot.mjs` 探测，不存在则跳过（只记 `guard.log`）。
