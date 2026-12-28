@@ -85,6 +85,21 @@ test('未过期的 task-state 仍会挡住 fallback，避免重复生成 pending
   pending.clearPending()
 })
 
+test('0.7.4：每轮画像刷新 updatedAt 不能给 task-state 续期（过期只看 startedAt）', () => {
+  pending.clearTaskState()
+  const now = Date.now()
+  pending.writeTaskState(brief)
+  const raw = JSON.parse(fs.readFileSync(pending.TASK_STATE_FILE, 'utf8'))
+  raw.startedAt = now - pending.TASK_STATE_MAX_AGE_MS - 1000
+  raw.updatedAt = now
+  fs.writeFileSync(pending.TASK_STATE_FILE, JSON.stringify(raw), 'utf8')
+  assert.equal(pending.isTaskStateStale(raw, now), true, 'updatedAt 再新也不能续期')
+  assert.equal(pending.updateTaskRoundProfile({ primary: 'debug' }), false, '过期卡不能被每轮画像更新复活')
+  assert.equal(fs.existsSync(pending.TASK_STATE_FILE), false, '过期卡应被清掉')
+  pending.clearTaskState()
+  pending.clearPending()
+})
+
 test('pre-execute 实际挂钩：无卡 write 被 deny，task_brief 之后放行', async () => {
   pending.clearTaskState()
   const index = await import('../lib/index.js')
