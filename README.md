@@ -1,6 +1,6 @@
 # dsh-agent-guard
 
-> 当前版本 0.7.7。npm 包名、DSH 插件登记名（`cordis.patch.yml` 的 `id`）与 profile 安装目录名统一为 `dsh-agent-guard`。
+> 当前版本 0.7.8。npm 包名、DSH 插件登记名（`cordis.patch.yml` 的 `id`）与 profile 安装目录名统一为 `dsh-agent-guard`。
 
 DeepSeek Harness 的 Agent 安全护栏：**L1 工具调用前硬拦 + 账本 + L2 收尾自检 + L3 错题提醒 + L4 规则草稿 + 桌面卡片页**。
 
@@ -10,10 +10,10 @@ DeepSeek Harness 的 Agent 安全护栏：**L1 工具调用前硬拦 + 账本 + 
 - **规则模式**：`guard.json.rulesMode` 默认 `v9`；`v8` 只切回旧规则集，不切机制。`guard.json.enabled=false` 关闭全部规则判定（含硬闸）并写 `guard-toggle` 账本日志。
 - **自动闭环**：AOI 自动证据推断（`lib/outcome-inference.js`）→ 账本按日聚合 + outcome 独立归档（`lib/aggregate.js`）→ 节流分层（`lib/throttle.js`：high 不节流、medium 冷却一次、low 收尾聚合）→ 自动降噪/升格/L4 全自动流转（受配额、冷却、保守模式、固定回归集 gate 约束）→ 变更通知队列。人工标注「有用/误报/恢复」只是可选纠偏，不是流程必需。
 - **账本**：每次工具调用记一条 append-only 事件（`ledger/*.events.jsonl`，含 `eventId`/`policyVersion`，单会话 2MB 轮转，原始保留 365 天，全局上限 200MB）；聚合数据、outcome 归档在原始账本清理后仍保留。
-- **L2 收尾工具**：`task_brief`（开工卡：目标/改哪里/完成标准/大纲闸门/Top-K 错题）、`task_check`（收尾对账）、`task_close`（收尾卡：六项自检 + 画像清单合并 + 错误登记 + 反思）、`guard_status`（卡片页数据）。
-- **开工硬闸（0.7.7 收窄）**：只拦看起来复杂的无卡写：插件/配置/代码路径、多文件 `apply_patch`、`>2000` 字内容，或同一会话连续第 3 次无卡写（`write` / `edit` / `apply_patch`）。轻量 md/txt 与聊天不受限。每次拦自动记 `task-miss`（`MISSING_TASK_BRIEF`）；有卡后 30 分钟没 `task_check`、2 小时没 `task_close` 也记 `task-miss` 并注入下轮提示。`task-state.json` 绑 `sessionId`（别会话的卡不拦轻量写、复杂写要在本会话重新任务卡）；超过 24 小时自动作废。过期只看 `task_brief` 写卡时间（`startedAt`），每轮画像刷新 `updatedAt` 不续期（0.7.4）。总开关关闭时 `task_*` 工具停用、不写账本（0.7.7）。
+- **L2 收尾工具**：`task_brief`（开工卡：目标/改哪里/完成标准/大纲闸门/Top-K 错题）、`task_check`（收尾对账）、`task_close`（收尾卡：六项自检 + 画像清单合并 + 错误登记 + 反思）、`guard_status`（卡片页数据）。0.7.8 起 `task_close` 的 `lite/full` 必须在 `verify` 给至少 1 条真实自检（`item` + `ok:true/false`）；`verify: []` 或 `ok:null` 会被 `VERIFY_REQUIRED` 拒绝并保留 `task-state`，`mode:'none'` 不受影响。
+- **开工硬闸（0.7.7 收窄）**：只拦看起来复杂的无卡写：插件/配置/代码路径、多文件 `apply_patch`、`>2000` 字内容，或同一会话连续第 3 次无卡写（`write` / `edit` / `apply_patch`）。轻量 md/txt 与聊天不受限。每次拦自动记 `task-miss`（`MISSING_TASK_BRIEF`）；有卡后 30 分钟没 `task_check`、2 小时没 `task_close` 也记 `task-miss` 并注入下轮提示。`task-state.json` 绑 `sessionId`（别会话的卡不拦轻量写、复杂写要在本会话重新任务卡）；超过 24 小时自动作废。过期只看 `task_brief` 写卡时间（`startedAt`），每轮画像刷新 `updatedAt` 不续期（0.7.4）。总开关关闭时 `task_*` 工具停用、不写账本（0.7.7）。0.7.8 起 shell 工具（`pwsh`/`run_code` 等）里明显的写操作（重定向、`Set-Content`/`Out-File`/`Remove-Item`、`git apply`、`fs.writeFileSync` 等）也纳入同一开工闸（纯读放行）；事前检查内部异常对写操作改 fail-closed（只读仍放行），总开关关闭仍全放行。`task_close` 的 verify 可用 `ruleId` 或 item 里的子串匹配错题；`confirmed` 也能按 ruleId 成功推进 `successStreak`（corrected 继续累计到 3 归档）。
 - **自动续跑（DSH 0.4）**：重启后续跑恢复会话时按会话记录的 `agentPreset` 走 `presets.resolve` + `setup`（`installModelSelection` + `presets.mount`），不再起没有 preset、内置工具缺失的 live agent；preset 解析失败时不 resume。旧版 DSH 无 `agentPresets` 服务时保持旧行为（0.7.4）。0.7.6 修复 `resume` 等待期间被别的 tick `wake` 消费 pending 后仍读 `pending.sessionId` 的竞态：resume 返回后误把成功记成 `resume failed: Cannot read properties of null (reading 'sessionId')`，日志不再抛 TypeError。0.7.7 起用 guard 进程的 `guard-instance.json` 判新进程：任意重启都会在启动时把未收尾任务提升为 pending，自动续跑不再依赖 `restart_dsh` 工具。
-- **L3 错题本**：四态 `suspected / confirmed / corrected / archived`，权重 `W = S × R × T`；改正后连续成功 2 次（或 30 天无复发）自动归档。错题会自动进入 L4 候选（跨 ≥3 会话或同错 ≥5 次）。
+- **L3 错题本**：四态 `suspected / confirmed / corrected / archived`，权重 `W = S × R × T`；改正后连续成功 2 次（或 30 天无复发）自动归档。0.7.8 起 `confirmed` 满 14 天无复发由 `reviewMistakes` 冷归档（`archiveReason: confirmed-stale-14d`，不代表已改正，移出 Top-K/待办计数；autonomy 周期含干跑与 `task_close` 都会复核，冻结规则不动）。错题会自动进入 L4 候选（跨 ≥3 会话或同错 ≥5 次）。
 - **L4 规则草稿**：复盘结论/独立检查发现/错题自动汇总 → 草稿（`rules.l4.json`，按 semanticKey 去重）→ 规则容量闸门（通用 20 / 环境 10，超限按效用换位降 shadow）→ 两周期零曝光淘汰 → 固定回归集 + shadow→warn 全自动评估。`autonomy.enabled=false` 时只记候选干跑；不设人工确认按钮。0.7.5 起读取旧记录时幂等补齐 `destination`（有 pattern→rule、confirmed 证据→mistake、其余→checklist），缺字段的旧 active 规则重新进入零命中淘汰与误报评估。
 - **G6 目标级快照**：触发判定与 Snapshot Provider 分层（默认候选池 Provider）；目标存在但拷贝失败/超 20MB → 事务性 block（目标不存在=skipped，不算失败）。同任务 + 同目标集 + 同版本 + 10 分钟窗口内且无新变更时复用成功快照（快照批次）。保留总 20 份 / 200MB、普通 ≤10 份、重要类独立额度；恢复入口 `lib/restore-target.mjs`。
 - **注入预算（Prompt Composer）**：每轮系统提示总上限 = 实测基线 658 字 +10% = 723 字（pending 续跑消息不计入）；固定安全句完整保留、不裁；环境速查 ≤60 字；错题 Top3 每条 ≤60 字；速查至少保留 1 条。`task_brief` Top5 在本会话去重后，系统提示 Top3 不再重复。
