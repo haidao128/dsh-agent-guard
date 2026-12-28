@@ -1,6 +1,6 @@
 # dsh-agent-guard
 
-> 当前版本 0.7.4。npm 包名、DSH 插件登记名（`cordis.patch.yml` 的 `id`）与 profile 安装目录名统一为 `dsh-agent-guard`。
+> 当前版本 0.7.5。npm 包名、DSH 插件登记名（`cordis.patch.yml` 的 `id`）与 profile 安装目录名统一为 `dsh-agent-guard`。
 
 DeepSeek Harness 的 Agent 安全护栏：**L1 工具调用前硬拦 + 账本 + L2 收尾自检 + L3 错题提醒 + L4 规则草稿 + 桌面卡片页**。
 
@@ -14,7 +14,7 @@ DeepSeek Harness 的 Agent 安全护栏：**L1 工具调用前硬拦 + 账本 + 
 - **开工硬闸**：`write` / `edit` / `apply_patch` 前必须有有效的 `task_brief` 开工卡；没调或卡片过期会直接拦截。`task-state.json` 超过 24 小时（跨天）自动作废，不再挡住重启兜底续跑；过期只看 `task_brief` 写卡时间（`startedAt`），每轮画像刷新 `updatedAt` 不续期（0.7.4）。
 - **自动续跑（DSH 0.4）**：重启后续跑恢复会话时按会话记录的 `agentPreset` 走 `presets.resolve` + `setup`（`installModelSelection` + `presets.mount`），不再起没有 preset、内置工具缺失的 live agent；preset 解析失败时不 resume。旧版 DSH 无 `agentPresets` 服务时保持旧行为（0.7.4）。
 - **L3 错题本**：四态 `suspected / confirmed / corrected / archived`，权重 `W = S × R × T`；改正后连续成功 2 次（或 30 天无复发）自动归档。错题会自动进入 L4 候选（跨 ≥3 会话或同错 ≥5 次）。
-- **L4 规则草稿**：复盘结论/独立检查发现/错题自动汇总 → 草稿（`rules.l4.json`，按 semanticKey 去重）→ 规则容量闸门（通用 20 / 环境 10，超限按效用换位降 shadow）→ 两周期零曝光淘汰 → 固定回归集 + shadow→warn 全自动评估。`autonomy.enabled=false` 时只记候选干跑；不设人工确认按钮。
+- **L4 规则草稿**：复盘结论/独立检查发现/错题自动汇总 → 草稿（`rules.l4.json`，按 semanticKey 去重）→ 规则容量闸门（通用 20 / 环境 10，超限按效用换位降 shadow）→ 两周期零曝光淘汰 → 固定回归集 + shadow→warn 全自动评估。`autonomy.enabled=false` 时只记候选干跑；不设人工确认按钮。0.7.5 起读取旧记录时幂等补齐 `destination`（有 pattern→rule、confirmed 证据→mistake、其余→checklist），缺字段的旧 active 规则重新进入零命中淘汰与误报评估。
 - **G6 目标级快照**：触发判定与 Snapshot Provider 分层（默认候选池 Provider）；目标存在但拷贝失败/超 20MB → 事务性 block（目标不存在=skipped，不算失败）。同任务 + 同目标集 + 同版本 + 10 分钟窗口内且无新变更时复用成功快照（快照批次）。保留总 20 份 / 200MB、普通 ≤10 份、重要类独立额度；恢复入口 `lib/restore-target.mjs`。
 - **注入预算（Prompt Composer）**：每轮系统提示总上限 = 实测基线 658 字 +10% = 723 字（pending 续跑消息不计入）；固定安全句完整保留、不裁；环境速查 ≤60 字；错题 Top3 每条 ≤60 字；速查至少保留 1 条。`task_brief` Top5 在本会话去重后，系统提示 Top3 不再重复。
 - **任务画像**：`task_classify` 为纯代码关键词的多标签分类（0 token，不调模型），主标签切换需滞回（连续两轮一致/阶段证据），不自动降级为 chat；每轮工具结果后重评，`round` 画像不覆盖 `task_brief` 主画像，变化写 `profile-change` 事件。
