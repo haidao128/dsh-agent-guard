@@ -1,6 +1,6 @@
 # dsh-agent-guard
 
-> 当前版本 0.7.8。npm 包名、DSH 插件登记名（`cordis.patch.yml` 的 `id`）与 profile 安装目录名统一为 `dsh-agent-guard`。
+> 当前版本 0.7.9。npm 包名、DSH 插件登记名（`cordis.patch.yml` 的 `id`）与 profile 安装目录名统一为 `dsh-agent-guard`。
 
 DeepSeek Harness 的 Agent 安全护栏：**L1 工具调用前硬拦 + 账本 + L2 收尾自检 + L3 错题提醒 + L4 规则草稿 + 桌面卡片页**。
 
@@ -22,7 +22,7 @@ DeepSeek Harness 的 Agent 安全护栏：**L1 工具调用前硬拦 + 账本 + 
 - **自定义规则（只进 shadow）**：`lib/custom-rules.js` 支持工具/路径/命令/文本/严重度/动作声明；只进 shadow/自动验证管道，不直接生效，不覆盖硬闸；`/api/dsh-agent-guard/rules/trial` 只读试跑、`/api/dsh-agent-guard/rules/shadow` 最近 20 条。
 - **shadow 与会话豁免**：`shadow` 命中只记账不提示（不进误报率分母）；会话级豁免 `exemptions.json`（默认 TTL ≤24h，人类经卡片页/授权通道创建，或自动冷却创建 by=auto 的会话级豁免；失败/人工纠正自动取消自动豁免）。
 - **审批双端同步（外部）**：由 `dsh-housekeeper` 插件负责安装；本插件不依赖也不安装它。
-- **卡片页**：GUI 右下角 🛡️ → 拦截/告警/失败/L4/错题榜、护栏总开关、规则模式/规则覆盖/自定义规则 JSON/试跑/shadow 列表、探测状态、自动闭环状态、只读「审计」tab（AOI 校准/冻结车道、自动决策最近 20、影子最近 20、最近 7 天聚合、内部写入审计、控制面/内部拒绝日志）与可选「有用/误报/恢复」标注（L4 手动确认/忽略已移除）。
+- **卡片页**：GUI 右下角 🛡️ → 拦截/告警/失败/L4/错题榜、护栏总开关、规则模式/规则覆盖/自定义规则 JSON/试跑/shadow 列表、探测状态、自动闭环状态、只读「审计」tab（AOI 校准/冻结车道、自动决策最近 20、影子最近 20、最近 7 天聚合、内部写入审计、控制面/内部拒绝日志）与可选「有用/误报/恢复」标注（L4 手动确认/忽略已移除）。0.7.9 修复错题榜等长条目在 300px 卡片里被挤成竖排、撑出大片空白（`Row`/`MetricLine` 改弹性换行，value 完整右对齐）。
 
 ## 要求
 
